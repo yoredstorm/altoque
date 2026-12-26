@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import random
+import secrets
 import shutil
 import tempfile
 import threading
@@ -14,7 +15,7 @@ from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Header, Request
+from fastapi import FastAPI, Form, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -187,7 +188,7 @@ def create_app(
                 assert_public_destination(url)
         return unique
 
-    async def run_download(urls: list[str], work_dir: Path, job: Job | None = None) -> DownloadResult:
+    async def run_download(urls: list[str], work_dir: Path, job: Job | None = None, options: DownloadRequest | None = None) -> DownloadResult:
         results: list[DownloadResult] = []
         if job:
             job.items_total = len(urls)
@@ -225,6 +226,8 @@ def create_app(
                             ),
                             cancel_event=job.cancel_event if job else None,
                             command=worker_command,
+                            mode=options.mode if options else "auto",
+                            retry_indices=options.retry_indices if options else None,
                             memory_limit_mb=settings.worker_memory_limit_mb,
                             on_memory=metrics.record_worker_memory,
                             context=job.id if job else "-",
@@ -378,6 +381,8 @@ def create_app(
     ):
         urls = resolve_urls(payload)
         client_id = client_id_from_request(request)
+        if payload.retry_indices and (len(urls) != 1 or payload.mode != "auto"):
+            raise DownloadError("INVALID_URL", "Solo se puede recuperar un carrusel por vez.")
         request_id = payload.request_id or idempotency_key or uuid.uuid4().hex
         await _assert_capacity(jobs, client_id, request_id)
 
@@ -385,6 +390,7 @@ def create_app(
         if not created:
             return {"id": job.id, "token": job.token, "reused": True}
 
+        job.handoff = payload.handoff
         job.work_dir = root / job.id
         job.work_dir.mkdir(parents=True, exist_ok=True)
         metrics.mark_started()
@@ -402,7 +408,7 @@ def create_app(
                     if job.cancel_event.is_set():
                         raise DownloadError("CANCELLED", "La descarga se cancelo.")
                     job.result = await asyncio.wait_for(
-                        run_download(urls, job.work_dir, job),
+                        run_download(urls, job.work_dir, job, payload),
                         timeout=settings.job_timeout_seconds,
                     )
                 if job.cancel_event.is_set() or job.status == CANCELLED:
@@ -525,6 +531,34 @@ def create_app(
         await jobs.publish(job, force=True)
         return job.snapshot()
 
+    @app.post("/api/jobs/{job_id}/transfer")
+    async def issue_transfer(job_id: str, token: str = Form(), revoke: bool = Form(False)):
+        job = _authorized_job(jobs, job_id, token)
+        if revoke:
+            job.transfer_key = None
+            return {"revoked": True}
+        now = time.time()
+        if (not job.handoff or job.status != READY or not job.result
+                or len(job.result.artifacts()) != 1 or job.expires_at <= now):
+            raise DownloadError("EXPIRED", "Archivo no disponible.")
+        job.transfer_key = secrets.token_urlsafe(32)
+        job.transfer_until = min(now + 60, job.expires_at)
+        return JSONResponse({"key": job.transfer_key, "seconds": int(job.transfer_until - now)},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/jobs/{job_id}/receive")
+    async def receive_transfer(job_id: str, key: str = Form()):
+        job = jobs.get(job_id)
+        if (not job or not job.transfer_key or not key.isascii()
+                or not secrets.compare_digest(job.transfer_key, key)
+                or time.time() >= job.transfer_until or not job.result or job.status != READY):
+            raise DownloadError("EXPIRED", "El QR ya se usó o caducó.")
+        # Consume before yielding control so concurrent scans cannot reuse the key.
+        job.transfer_key = None
+        artifact = job.result.artifacts()[0]
+        return FileResponse(artifact.path, filename=artifact.filename, media_type=artifact.media_type,
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
     @app.get("/api/jobs/{job_id}/file")
     async def job_file(job_id: str, token: str):
         job = _authorized_job(jobs, job_id, token)
@@ -539,6 +573,9 @@ def create_app(
         size = artifact.path.stat().st_size
 
         async def _release() -> None:
+            if job.handoff:
+                job.expires_at = min(job.expires_at, time.time() + 120)
+                return
             if job.work_dir:
                 _cleanup(job.work_dir)
             job.result = None

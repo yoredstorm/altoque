@@ -231,5 +231,17 @@ def test_image_fallback_reports_real_partial_counts(tmp_path: Path, monkeypatch)
     assert result.files_total == 3
     assert [item.filename for item in result.artifacts()] == [
         "al-toque-01.jpg",
-        "al-toque-02.jpg",
+        "al-toque-03.jpg",
     ]
+    assert result.missing == [2]
+    requested = []
+
+    def recover(url, target, *_args):
+        requested.append(url)
+        target.write_bytes(b"image")
+        return 5
+
+    monkeypatch.setattr(image_fallback, "_download_to_file", recover)
+    retry = image_fallback.download_public_images(INSTAGRAM_URL, dest, 1024, retry_indices=result.missing)
+    assert requested == [image_urls[1]]
+    assert not retry.partial

@@ -27,22 +27,22 @@ def _ok_downloader(url: str, dest: Path) -> DownloadResult:
 
 
 def test_job_emits_intermediate_events_before_ready(tmp_path: Path):
-    client = _client(tmp_path, _ok_downloader)
-    created = client.post(
-        "/api/jobs",
-        json={"url": "https://www.tiktok.com/@scout/video/7212345678901234567"},
-    )
-    token = created.json()["token"]
-    job_id = created.json()["id"]
-    with client.stream("GET", f"/api/jobs/{job_id}/events", params={"token": token}) as events:
-        body = "".join(events.iter_text())
-    assert "ANALYZING" in body or "DOWNLOADING" in body
-    assert "READY" in body
-    ready_at = body.find("READY")
-    intermediate_at = min(
-        [index for index in (body.find("ANALYZING"), body.find("DOWNLOADING")) if index >= 0]
-    )
-    assert intermediate_at < ready_at
+    with _client(tmp_path, _ok_downloader) as client:
+        created = client.post(
+            "/api/jobs",
+            json={"url": "https://www.tiktok.com/@scout/video/7212345678901234567"},
+        )
+        token = created.json()["token"]
+        job_id = created.json()["id"]
+        with client.stream("GET", f"/api/jobs/{job_id}/events", params={"token": token}) as events:
+            body = "".join(events.iter_text())
+        assert "ANALYZING" in body or "DOWNLOADING" in body
+        assert "READY" in body
+        ready_at = body.find("READY")
+        intermediate_at = min(
+            [index for index in (body.find("ANALYZING"), body.find("DOWNLOADING")) if index >= 0]
+        )
+        assert intermediate_at < ready_at
 
 
 def test_job_events_reject_invalid_token(tmp_path: Path):
@@ -149,3 +149,23 @@ def test_ssrf_blocks_loopback_resolution(monkeypatch):
     except UrlGuardError:
         blocked = True
     assert blocked
+
+
+def test_one_time_transfer(tmp_path):
+    with _client(tmp_path, _ok_downloader) as client:
+        result = client.post("/api/jobs", json={
+            "url": "https://www.instagram.com/p/AbCdEf123/", "handoff": True
+        }).json()
+        base = "/api/jobs/" + result["id"]
+        auth = {"token": result["token"]}
+        client.get(base + "/events", params=auth)
+        assert client.get(base + "/file", params=auth).content == b"job-bytes"
+        assert client.post(base + "/transfer", data={"token": "wrong"}).status_code == 401
+        def issue():
+            return {"key": client.post(base + "/transfer", data=auth).json()["key"]}
+        key = issue()
+        client.post(base + "/transfer", data={**auth, "revoke": "true"})
+        assert client.post(base + "/receive", data=key).is_error
+        key = issue()
+        assert client.post(base + "/receive", data=key).content == b"job-bytes"
+        assert client.post(base + "/receive", data=key).is_error

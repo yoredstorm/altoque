@@ -48,6 +48,8 @@ async def run_worker_download(
     memory_limit_mb: int = 0,
     on_memory: MemoryFn | None = None,
     context: str = "-",
+    mode: str = "auto",
+    retry_indices: list[int] | None = None,
 ) -> DownloadResult:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -73,7 +75,7 @@ async def run_worker_download(
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=log_handle,
-                env=_worker_env(),
+                env={**_worker_env(), "ALTOQUE_MODE": mode, "ALTOQUE_RETRY": json.dumps(retry_indices)},
                 **platform_kwargs,
             )
         except OSError as exc:
@@ -260,6 +262,7 @@ def _result_from_payload(payload: dict, dest: Path) -> DownloadResult:
             files=artifacts if len(artifacts) > 1 else [],
             files_recovered=files_recovered,
             files_total=files_total,
+            missing=payload.get("missing", []),
         )
 
     result_path = _validated_path(payload.get("path"), root)
@@ -273,6 +276,7 @@ def _result_from_payload(payload: dict, dest: Path) -> DownloadResult:
         note=note_text,
         files_recovered=files_recovered,
         files_total=files_total,
+        missing=payload.get("missing", []),
     )
 
 

@@ -13,6 +13,7 @@ export type DownloadProgress = {
   itemsTotal?: number;
   filesRecovered?: number;
   filesTotal?: number;
+  missing?: number[];
   partial?: boolean;
 };
 
@@ -32,6 +33,7 @@ export type DownloadOutcome = {
   savedViaBrowser: boolean;
   parts?: DownloadPart[];
   count?: number;
+  missing?: number[];
   partial?: boolean;
   filesRecovered?: number;
   filesTotal?: number;
@@ -47,6 +49,7 @@ type JobFileInfo = {
 type JobReady = {
   size: number | null;
   files?: JobFileInfo[];
+  missing?: number[];
   partial?: boolean;
   filesRecovered?: number;
   filesTotal?: number;
@@ -63,13 +66,23 @@ type JobSnapshot = {
   itemsTotal?: number;
   filesRecovered?: number;
   filesTotal?: number;
+  missing?: number[];
   partial?: boolean;
 };
 
-type JobHandle = {
+export type JobHandle = {
   id: string;
   token: string;
   requestId: string;
+};
+
+export type Mode = "auto" | "compact" | "audio";
+export type Options = {
+  mode?: Mode;
+  handoff?: boolean;
+  retry?: number[];
+  resume?: JobHandle;
+  started?: (job: JobHandle) => void;
 };
 
 const BLOB_LIMIT = 8 * 1024 * 1024;
@@ -90,9 +103,7 @@ export function filenameFromDisposition(header: string | null): string {
   return match?.[1] ?? "al-toque-media";
 }
 
-export async function requestDownload(
-  url: string,
-): Promise<DownloadOutcome> {
+export async function requestDownload(url: string): Promise<DownloadOutcome> {
   return requestDownloadMany([url]);
 }
 
@@ -100,14 +111,20 @@ export async function requestDownloadMany(
   urls: string[],
   onProgress?: (progress: DownloadProgress) => void,
   signal?: AbortSignal,
+  options: Options = {},
 ): Promise<DownloadOutcome> {
   const requestId = createRequestId();
   let job: JobHandle | null = null;
 
   try {
-    job = await createJob(urls, requestId, signal);
+    job = options.resume ?? (await createJob(urls, requestId, options, signal));
+    options.started?.(job);
     const ready = await watchJob(job, onProgress, signal);
-    return fetchJobFile(job, signal, ready);
+    signal?.throwIfAborted();
+    if (document.hidden && import.meta.env.MODE !== "test") {
+      await waitForForeground(signal);
+    }
+    return await fetchJobFile(job, signal, ready);
   } catch (error) {
     if (signal?.aborted) {
       if (job) {
@@ -118,7 +135,7 @@ export async function requestDownloadMany(
     if (job) {
       throw error instanceof Error ? error : new Error("No se pudo descargar.");
     }
-    if (isCompatibilityFailure(error)) {
+    if (!options.retry && (!options.mode || options.mode === "auto") && isCompatibilityFailure(error)) {
       return downloadDirect(urls, onProgress, signal);
     }
     throw error instanceof Error ? error : new Error("No se pudo descargar.");
@@ -135,7 +152,12 @@ export async function cancelJob(job: JobHandle): Promise<void> {
   }
 }
 
-async function createJob(urls: string[], requestId: string, signal?: AbortSignal): Promise<JobHandle> {
+async function createJob(
+  urls: string[],
+  requestId: string,
+  options: Options,
+  signal?: AbortSignal,
+): Promise<JobHandle> {
   const created = await fetch(apiUrl("/api/jobs"), {
     method: "POST",
     headers: {
@@ -145,6 +167,9 @@ async function createJob(urls: string[], requestId: string, signal?: AbortSignal
     body: JSON.stringify({
       ...(urls.length === 1 ? { url: urls[0] } : { urls }),
       request_id: requestId,
+      mode: options.mode ?? "auto",
+      retry_indices: options.retry,
+      handoff: options.handoff,
     }),
     signal,
   });
@@ -247,18 +272,14 @@ async function readEventStream(
   throw new Error("Se perdió el seguimiento de la descarga.");
 }
 
-async function recoverJob(
-  job: JobHandle,
-): Promise<{
+async function recoverJob(job: JobHandle): Promise<{
   status: "ready" | "failed" | "active";
   size: number | null;
   files?: JobFileInfo[];
   ready?: JobReady;
 }> {
   try {
-    const response = await fetch(
-      apiUrl(`/api/jobs/${job.id}?token=${encodeURIComponent(job.token)}`),
-    );
+    const response = await fetch(apiUrl(`/api/jobs/${job.id}?token=${encodeURIComponent(job.token)}`));
     if (!response.ok) {
       return { status: "failed", size: null };
     }
@@ -320,9 +341,7 @@ async function fetchJobParts(
   let totalSize = 0;
   let directCount = 0;
   for (const file of files) {
-    const url = apiUrl(
-      `/api/jobs/${job.id}/files/${file.index}?token=${encodeURIComponent(job.token)}`,
-    );
+    const url = apiUrl(`/api/jobs/${job.id}/files/${file.index}?token=${encodeURIComponent(job.token)}`);
     const type = file.mediaType || "application/octet-stream";
     if (file.size > BLOB_LIMIT) {
       parts.push({ url, filename: file.filename, size: file.size, type });
@@ -392,6 +411,7 @@ function progressFromSnapshot(payload: JobSnapshot): DownloadProgress {
     itemsTotal: payload.itemsTotal,
     filesRecovered: payload.filesRecovered,
     filesTotal: payload.filesTotal,
+    missing: payload.missing,
     partial: payload.partial,
   };
 }
@@ -400,6 +420,7 @@ function readyFromSnapshot(payload: JobSnapshot): JobReady {
   return {
     size: payload.size ?? null,
     files: payload.files,
+    missing: payload.missing,
     partial: payload.partial,
     filesRecovered: payload.filesRecovered,
     filesTotal: payload.filesTotal,
@@ -413,6 +434,7 @@ function withReadyMeta(outcome: DownloadOutcome, ready?: JobReady): DownloadOutc
   }
   return {
     ...outcome,
+    missing: ready.missing,
     partial: ready.partial,
     filesRecovered: ready.filesRecovered,
     filesTotal: ready.filesTotal,
@@ -475,4 +497,19 @@ export async function shareDownloadedFile(blob: Blob, filename: string): Promise
   const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
   await navigator.share({ files: [file], title: filename });
   return true;
+}
+
+function waitForForeground(signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    function finish() {
+      if (document.hidden && !signal?.aborted) return;
+      document.removeEventListener("visibilitychange", finish);
+      signal?.removeEventListener("abort", finish);
+      if (signal?.aborted) reject(signal.reason);
+      else resolve();
+    }
+    document.addEventListener("visibilitychange", finish);
+    signal?.addEventListener("abort", finish);
+    finish();
+  });
 }
