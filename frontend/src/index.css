@@ -28,7 +28,7 @@
   --space-9: 96px;
   --radius: 14px;
   --radius-sm: 12px;
-  --content: 440px;
+  --content: 460px;
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   --font: "Manrope", ui-sans-serif, system-ui, sans-serif;
 }
@@ -85,7 +85,7 @@ body {
 
 .app-header {
   display: flex;
-  justify-content: flex-start;
+  justify-content: center;
 }
 
 .brand {
@@ -96,14 +96,15 @@ body {
 }
 
 .brand-mark {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
+  mix-blend-mode: screen;
   flex: none;
   object-fit: contain;
 }
 
 .brand-name {
-  font-size: 1.125rem;
+  font-size: 1.4rem;
   font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1;
@@ -114,13 +115,14 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: var(--space-5);
-  padding-block: var(--space-4);
+  gap: 0;
+  text-align: center;
+  padding-block: 12px;
 }
 
 .app-title {
   margin: 0;
-  font-size: 2rem;
+  font-size: clamp(1.85rem, 7vw, 2.5rem);
   font-weight: 600;
   letter-spacing: -0.035em;
   line-height: 1.15;
@@ -139,7 +141,7 @@ body {
 }
 
 .app-status {
-  min-height: 1.5em;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
@@ -158,18 +160,19 @@ body {
 
 .action-block {
   display: grid;
-  gap: var(--space-3);
+  gap: 8px;
+  margin-top: 26px;
 }
 
 .action-btn {
   width: 100%;
   min-height: 60px;
-  height: 60px;
+  height: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 0 var(--space-5);
+  padding: 12px 16px;
   border: 0;
   border-radius: var(--radius);
   background: var(--accent);
@@ -178,7 +181,7 @@ body {
   font-size: 1.0625rem;
   font-weight: 600;
   letter-spacing: -0.02em;
-  line-height: 1;
+  line-height: 1.3;
   cursor: pointer;
   transition:
     background-color 120ms var(--ease),
@@ -206,7 +209,9 @@ body {
 .action-btn[data-phase="working"],
 .action-btn[data-phase="reading"],
 .action-btn[data-phase="transferring"] {
-  cursor: default;
+  cursor: progress;
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .action-btn[data-phase="success"] {
@@ -287,7 +292,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  min-height: 44px;
+  justify-content: center;
 }
 
 .text-btn {
@@ -320,6 +325,7 @@ body {
 .app-footer {
   display: grid;
   gap: var(--space-2);
+  text-align: center;
   padding-top: var(--space-2);
 }
 
@@ -431,75 +437,17 @@ body {
   }
 }
 
-@media (min-width: 640px) {
-  .app-shell {
-    padding-inline: var(--space-5);
-  }
-
-  .app-title {
-    font-size: 2.5rem;
-  }
+@media (max-height: 690px) {
+  .app-column { gap: 12px; }
+  .app-main { padding-block: 0; }
+  .app-title { font-size: 1.85rem; }
+  .app-shell { padding-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom)); }
 }
 
-@media (max-width: 639px) {
-  .app-main {
-    justify-content: flex-end;
-    padding-bottom: var(--space-5);
-  }
-}
-
-@media (max-height: 430px) {
-  .app-shell {
-    padding-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
-  }
-
-  .app-column {
-    gap: var(--space-3);
-    min-height: auto;
-  }
-
-  .app-header .brand {
-    min-height: 36px;
-  }
-
-  .app-main {
-    gap: var(--space-3);
-    padding-block: 0;
-    justify-content: flex-start;
-  }
-
-  .app-title {
-    font-size: 1.5rem;
-  }
-
-  .app-hint {
-    display: none;
-  }
-
-  .app-footer {
-    padding-top: 0;
-  }
-}
-
-@media (max-height: 680px) {
-  .app-shell {
-    padding-block: max(var(--space-4), env(safe-area-inset-top))
-      max(var(--space-4), env(safe-area-inset-bottom));
-  }
-
-  .app-column {
-    gap: var(--space-4);
-    min-height: auto;
-  }
-
-  .app-main {
-    justify-content: flex-start;
-    padding-block: var(--space-2);
-  }
-
-  .app-title {
-    font-size: 1.75rem;
-  }
+@media (max-height: 475px) {
+  .app-main .media-stack { display: none; }
+  .app-main .action-block { margin-top: 14px; }
+  .app-title { font-size: 1.5rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -520,4 +468,150 @@ body {
     width: 100%;
     opacity: 0.45;
   }
+}
+
+.app-hint {
+  margin: 12px auto 0;
+  max-width: 35ch;
+  text-wrap: balance;
+  color: #bcbcc4;
+}
+
+
+.feedback-area { display: flex; flex-direction: column-reverse; }
+.feedback-area:has(.text-btn, .app-status:not(:empty, .sr-only)) { margin-top: 6px; }
+.networks { margin-top: 5px; }
+.networks button { color: #bcbcc4; text-decoration: none; }
+.chevron {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 3px 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+[aria-expanded="true"] .chevron { transform: translateY(3px) rotate(225deg); }
+.app-legal { max-width: 44ch; margin-inline: auto; text-wrap: balance; }
+.app-column, .app-main, .action-block { min-width: 0; }
+
+
+/* Three overlapping media prints. All dimensions scale with the artwork. */
+.media-stack {
+  position: relative;
+  width: min(76%, clamp(174px, 33dvh, 294px));
+  aspect-ratio: 1.54;
+  margin: 0 auto clamp(24px, 4dvh, 42px);
+  isolation: isolate;
+  pointer-events: none;
+}
+.print {
+  position: absolute;
+  overflow: hidden;
+  width: 39%;
+  height: 81%;
+  top: 11%;
+  border-radius: 14% / 10%;
+  box-shadow: 0 9px 22px #0006, inset 0 0 0 1px #fff3;
+}
+.print::before, .print::after { content: ""; position: absolute; inset: 0; }
+.print-left {
+  left: 5%;
+  transform: rotate(-15deg);
+  background: radial-gradient(circle at 25% 26%, #ffebce 0 6%, transparent 6.5%),
+    linear-gradient(#887ac1, #f9bda8 60%, #603c73);
+}
+.print-left::before {
+  background: #725b97;
+  clip-path: polygon(0 62%, 23% 41%, 36% 50%, 73% 23%, 100% 57%, 100% 100%, 0 100%);
+}
+.print-left::after {
+  background: linear-gradient(120deg,#504676,#252037);
+  clip-path: polygon(0 48%, 18% 63%, 30% 68%, 74% 48%, 100% 75%, 100% 100%, 0 100%);
+}
+.print-right {
+  right: 5%;
+  transform: rotate(15deg);
+  background: linear-gradient(155deg,#8abfc3,#bfe0d1 45%,#4b9897 46%,#194551);
+}
+.print-right::before {
+  background: #35646a;
+  clip-path: polygon(0 30%, 39% 42%, 55% 37%, 65% 39%, 85% 28%, 100% 25%, 100% 50%, 0 50%);
+}
+.print-right::after {
+  background: #193d45;
+  clip-path: polygon(100% 41%, 85% 52%, 79% 52%, 70% 65%, 59% 69%, 55% 78%, 84% 84%, 100% 91%);
+}
+.print-right span {
+  position: absolute;
+  inset: 51% 0 0;
+  background: repeating-linear-gradient(178deg,transparent 0 6%, #dbffef40 7%,transparent 8%);
+}
+.print-reel {
+  top: 1%;
+  left: 28.5%;
+  width: 43%;
+  height: 96%;
+  background: radial-gradient(circle at 68% 30%,#fff1c4 0 9%, transparent 9.5%),
+    linear-gradient(#e45979,#ff976a 38%,#ffd495 57%,#e37360 58%,#412137);
+  box-shadow: 0 12px 24px #10081380, 0 0 0 2px #241a22, inset 0 0 0 1px #ffffff55;
+}
+.print-reel::before {
+  background: linear-gradient(#ae4757,#56263e);
+  clip-path: polygon(0 29%, 15% 38%, 29% 42%, 44% 53%, 60% 54%, 77% 46%, 91% 44%, 100% 39%, 100% 65%, 0 65%);
+}
+.print-reel::after {
+  background: linear-gradient(#732742,#291625 89%);
+  clip-path: polygon(0 43%, 15% 47%, 26% 61%, 60% 66%, 39% 71%, 46% 74%, 68% 71%, 83% 57%, 100% 53%, 100% 100%, 0 100%);
+}
+.play-mark {
+  position: absolute;
+  z-index: 1;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%,-50%);
+  width: 35%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #26122485;
+  border: 1px solid #fffb;
+}
+.play-mark::before {
+  content: "";
+  position: absolute;
+  inset: 29% 27% 29% 37%;
+  background: white;
+  clip-path: polygon(0 0,100% 50%,0 100%);
+}
+.film-track {
+  position: absolute;
+  z-index: 1;
+  inset: auto 12% 10%;
+  height: 2px;
+  background: linear-gradient(to right,#fff 34%,#fff4 34%);
+}
+.save-mark {
+  position: absolute;
+  bottom: 0;
+  right: 17%;
+  width: 18%;
+  aspect-ratio: 1;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--background);
+}
+.save-mark::after {
+  content: "";
+  position: absolute;
+  inset: 25%;
+  background: var(--on-accent);
+  clip-path: polygon(43% 0,57% 0,57% 50%,80% 28%,90% 39%,50% 79%,10% 39%,20% 28%,43% 50%,43% 0,0 0,0 86%,100% 86%,100% 100%,0 100%,0 0);
+}
+[data-phase="success"] .save-mark { background: var(--success); }
+[data-phase="success"] .save-mark::after {
+  clip-path: polygon(0 50%,11% 39%,37% 65%,89% 12%,100% 23%,37% 88%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .print { transition: transform 280ms var(--ease); }
+  [data-phase="working"] .print-left { transform: translateX(14%) rotate(-8deg); }
+  [data-phase="working"] .print-right { transform: translateX(-14%) rotate(8deg); }
 }

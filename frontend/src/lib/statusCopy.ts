@@ -37,8 +37,8 @@ export function clipboardFailureMessage(isMobile: boolean): string {
 
 export function idleHint(isMobile: boolean): string {
   return isMobile
-    ? "Copia el enlace y toca Pegar y descargar."
-    : "Copia el enlace y toca el botón.";
+    ? "Copia el enlace de un reel, video o foto y toca Pegar y descargar."
+    : "Copia el enlace de un reel, video o foto y toca el botón.";
 }
 
 const API_COPY: Record<string, string> = {

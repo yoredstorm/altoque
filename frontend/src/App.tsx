@@ -109,6 +109,20 @@ function actionLabel(
   return labelForJobStatus(jobStatus, percent, progressMessage);
 }
 
+function MediaStack() {
+  return (
+    <div className="media-stack" aria-hidden="true">
+      <div className="print print-left" />
+      <div className="print print-right"><span /></div>
+      <div className="print print-reel">
+        <span className="play-mark" />
+        <span className="film-track" />
+      </div>
+      <span className="save-mark" />
+    </div>
+  );
+}
+
 export default function App() {
   const inFlight = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -421,10 +435,11 @@ export default function App() {
         </header>
 
         <section className="app-main" aria-labelledby="app-title">
+          <MediaStack />
           <h1 id="app-title" className="app-title">
-            Descarga lo que quieres guardar.
+            Guarda lo que te gusta.
           </h1>
-          {phase === "idle" && !message ? <p className="app-hint">{idleHint(mobile)}</p> : null}
+          <p className="app-hint">{idleHint(mobile)}</p>
           {catching ? <ShareCatch platform={catchPlatform} /> : null}
 
           <ActionControl
@@ -437,40 +452,47 @@ export default function App() {
             }}
           />
 
-          <div className="secondary-actions">
-            {busy && phase !== "reading" ? (
-              <button type="button" className="text-btn" onClick={handleCancel}>
-                Cancelar
-              </button>
-            ) : null}
-            {canShareLast && lastFile ? (
-              <button type="button" className="text-btn" onClick={handleShareFile}>
-                Compartir archivo
-              </button>
-            ) : null}
-          </div>
+          <div className="feedback-area">
+            <div className="secondary-actions">
+              {busy && phase !== "reading" ? (
+                <button type="button" className="text-btn" onClick={handleCancel}>
+                  Cancelar
+                </button>
+              ) : null}
+              {canShareLast && lastFile ? (
+                <button type="button" className="text-btn" onClick={handleShareFile}>
+                  Compartir archivo
+                </button>
+              ) : null}
+            </div>
 
-          <p
-            className={`app-status${message && message === label ? " sr-only" : ""}`}
-            data-tone={statusTone}
-            role="status"
-            aria-live="polite"
-          >
-            {message}
-          </p>
+            <p
+              className={`app-status${message && message === label ? " sr-only" : ""}`}
+              data-tone={statusTone}
+              role="status"
+              aria-live="polite"
+            >
+              {message}
+            </p>
+          </div>
+          <div className="networks">
+            <button
+              type="button"
+              className="text-btn"
+              aria-expanded={showPlatforms}
+              aria-controls="platform-list"
+              onClick={() => setShowPlatforms((open) => !open)}
+            >
+              Redes soportadas <span className="chevron" aria-hidden="true" />
+            </button>
+            <div id="platform-list">
+              {showPlatforms ? <p className="app-platforms">{PLATFORMS}.</p> : null}
+            </div>
+          </div>
         </section>
 
         <footer className="app-footer">
-          <p className="app-legal">Solo contenido público. Descarga lo que tengas derecho a guardar.</p>
-          <button
-            type="button"
-            className="text-btn"
-            aria-expanded={showPlatforms}
-            onClick={() => setShowPlatforms((open) => !open)}
-          >
-            Redes soportadas
-          </button>
-          {showPlatforms ? <p className="app-platforms">{PLATFORMS}.</p> : null}
+          <p className="app-legal">Descarga solo contenido público que tengas derecho a guardar.</p>
         </footer>
       </div>
 
