@@ -84,6 +84,27 @@ def test_download_cleans_temp_files_after_response(tmp_path: Path):
     assert not created[0].exists()
 
 
+def test_cors_exposes_content_disposition(tmp_path: Path):
+    def fake_downloader(url: str, dest: Path) -> DownloadResult:
+        target = dest / "clip.mp4"
+        target.write_bytes(b"fake-video-bytes")
+        return DownloadResult(
+            path=target,
+            filename="clip.mp4",
+            media_type="video/mp4",
+        )
+
+    client = _client(tmp_path, downloader=fake_downloader)
+    response = client.post(
+        "/api/download",
+        json={"url": "https://www.tiktok.com/@scout/video/7212345678901234567"},
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert response.status_code == 200
+    exposed = response.headers.get("access-control-expose-headers", "")
+    assert "content-disposition" in exposed.lower()
+
+
 def test_download_maps_private_content_error(tmp_path: Path):
     from app.downloader import DownloadError
 

@@ -1,3 +1,5 @@
+import { apiUrl } from "./api";
+
 export type ApiError = {
   error: string;
   message: string;
@@ -20,7 +22,7 @@ export function filenameFromDisposition(header: string | null): string {
 export async function requestDownload(
   url: string,
 ): Promise<{ blob: Blob; filename: string; size: number; type: string }> {
-  const response = await fetch("/api/download", {
+  const response = await fetch(apiUrl("/api/download"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url }),
