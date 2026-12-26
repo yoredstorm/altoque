@@ -68,11 +68,17 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 80);
     camera.position.set(0, 0, 7.4);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !mobile,
-      alpha: true,
-      powerPreference: "high-performance",
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !mobile,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      host.classList.add("pulse-fallback");
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, lowEnd ? 1.25 : 2));
     renderer.setClearColor(0x000000, 0);
     host.appendChild(renderer.domElement);
@@ -374,17 +380,16 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
     };
   }, [anchorRef]);
 
-  if (typeof window !== "undefined" && !webglAvailable()) {
-    return <div className="pulse-fallback pointer-events-none absolute inset-0" aria-hidden="true" />;
-  }
-
   return <div ref={hostRef} className="pulse-scene pointer-events-none absolute inset-0" aria-hidden="true" />;
 }
 
 function webglAvailable(): boolean {
   try {
     const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl") || canvas.getContext("experimental-webgl"));
+    const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+    const lose = gl && "getExtension" in gl ? gl.getExtension("WEBGL_lose_context") : null;
+    lose?.loseContext();
+    return Boolean(gl);
   } catch {
     return false;
   }

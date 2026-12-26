@@ -1,5 +1,5 @@
-const CACHE = "al-toque-shell-v3";
-const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.png", "/logo.png", "/icon-192.png", "/icon-512.png"];
+const CACHE = "al-toque-shell-v4";
+const SHELL = ["/manifest.webmanifest", "/favicon.png", "/logo.png", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
@@ -20,6 +20,21 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || url.pathname.startsWith("/api/") || url.search) {
     return;
   }
+
+  const isDocument = event.request.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html";
+  if (isDocument) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put("/index.html", copy));
+          return response;
+        })
+        .catch(() => caches.match("/index.html").then((cached) => cached || caches.match("/"))),
+    );
+    return;
+  }
+
   if (!SHELL.includes(url.pathname)) {
     return;
   }
