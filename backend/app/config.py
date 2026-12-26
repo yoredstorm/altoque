@@ -6,10 +6,24 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_bytes: int = 150 * 1024 * 1024
+    max_job_bytes: int = 150 * 1024 * 1024
+    max_zip_bytes: int = 150 * 1024 * 1024
+    max_urls_per_request: int = 5
+    max_items_per_post: int = 20
+    max_duration_seconds: int = 180
     download_timeout_seconds: int = 90
+    job_timeout_seconds: int = 180
+    stage_timeout_seconds: int = 90
+    job_ttl_seconds: int = 600
     rate_limit: str = "8/minute"
     download_root: str = ""
     max_concurrent_jobs: int = 2
+    max_jobs_per_client: int = 1
+    max_queued_jobs: int = 8
+    max_temp_bytes: int = 600 * 1024 * 1024
+    trust_proxy: bool = False
+    metrics_token: str = ""
+    blob_threshold_bytes: int = 8 * 1024 * 1024
 
     @property
     def cors_origin_list(self) -> list[str]:

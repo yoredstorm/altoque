@@ -10,12 +10,12 @@ def test_accepts_public_https_tiktok_url():
 
 def test_extracts_first_https_url_from_share_text():
     text = "Mira este reel https://vm.tiktok.com/ZMabcdef/ ahora"
-    assert extract_and_validate_url(text) == "https://vm.tiktok.com/ZMabcdef/"
+    assert extract_and_validate_url(text) == "https://vm.tiktok.com/ZMabcdef"
 
 
 def test_strips_trailing_punctuation_from_extracted_url():
     text = "Link: https://www.instagram.com/reel/AbCdEf123/."
-    assert extract_and_validate_url(text) == "https://www.instagram.com/reel/AbCdEf123/"
+    assert extract_and_validate_url(text) == "https://www.instagram.com/reel/AbCdEf123"
 
 
 @pytest.mark.parametrize(
@@ -36,7 +36,9 @@ def test_strips_trailing_punctuation_from_extracted_url():
     ],
 )
 def test_accepts_supported_platform_hosts(url: str):
-    assert extract_and_validate_url(url) == url
+    normalized = extract_and_validate_url(url)
+    assert normalized.startswith("https://")
+    assert normalized.rstrip("/") == url.rstrip("/")
 
 
 def test_rejects_http_urls():
@@ -80,8 +82,8 @@ def test_extracts_multiple_supported_urls():
 
     text = "uno https://vm.tiktok.com/ZMabcdef/ dos https://www.instagram.com/reel/AbCdEf123/"
     assert extract_and_validate_urls(text) == [
-        "https://vm.tiktok.com/ZMabcdef/",
-        "https://www.instagram.com/reel/AbCdEf123/",
+        "https://vm.tiktok.com/ZMabcdef",
+        "https://www.instagram.com/reel/AbCdEf123",
     ]
 
 

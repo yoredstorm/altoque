@@ -6,6 +6,7 @@ class DownloadRequest(BaseModel):
 
     url: str | None = Field(default=None, min_length=1, max_length=4096)
     urls: list[str] | None = None
+    request_id: str | None = Field(default=None, min_length=8, max_length=80)
 
     @model_validator(mode="after")
     def require_url(self) -> "DownloadRequest":
@@ -16,6 +17,7 @@ class DownloadRequest(BaseModel):
 
 class JobResponse(BaseModel):
     id: str
+    token: str
 
 
 class ErrorResponse(BaseModel):

@@ -25,7 +25,8 @@ def main() -> int:
         try:
             response = httpx.post(f"{API}/api/download", json={"url": url}, timeout=90)
             ok = response.status_code == 200
-            print(f"{'OK' if ok else 'FAIL'} {response.status_code} {url}")
+            host = url.split("/")[2] if "://" in url else "enlace"
+            print(f"{'OK' if ok else 'FAIL'} {response.status_code} {host}")
             failed += 0 if ok else 1
         except Exception as exc:
             print(f"FAIL {url} {exc}")

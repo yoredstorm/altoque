@@ -1,12 +1,28 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import secrets
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.downloader import DownloadResult
+
+QUEUED = "QUEUED"
+ANALYZING = "ANALYZING"
+DOWNLOADING = "DOWNLOADING"
+PROCESSING = "PROCESSING"
+PACKAGING = "PACKAGING"
+READY = "READY"
+FAILED = "FAILED"
+CANCELLED = "CANCELLED"
+EXPIRED = "EXPIRED"
+
+TERMINAL = {READY, FAILED, CANCELLED, EXPIRED}
+ACTIVE = {QUEUED, ANALYZING, DOWNLOADING, PROCESSING, PACKAGING}
 
 
 @dataclass
@@ -14,14 +30,30 @@ class Job:
     id: str
     urls: list[str]
     token: str
-    status: str = "queued"
+    request_id: str
+    client_id: str
+    status: str = QUEUED
     message: str = "En cola..."
     percent: int | None = 0
     error_code: str | None = None
     result: DownloadResult | None = None
     work_dir: Path | None = None
+    platform: str | None = None
+    content_type: str | None = None
+    items_processed: int = 0
+    items_total: int = 0
+    created_at: float = field(default_factory=time.time)
+    started_at: float | None = None
+    updated_at: float = field(default_factory=time.time)
+    finished_at: float | None = None
+    expires_at: float = 0
     cancel_event: threading.Event = field(default_factory=threading.Event)
     listeners: list[asyncio.Queue] = field(default_factory=list)
+    history: list[dict] = field(default_factory=list)
+    last_publish_at: float = 0
+
+    def touch(self) -> None:
+        self.updated_at = time.time()
 
     def snapshot(self) -> dict:
         payload = {
@@ -29,30 +61,122 @@ class Job:
             "status": self.status,
             "message": self.message,
             "percent": self.percent,
+            "itemsProcessed": self.items_processed,
+            "itemsTotal": self.items_total,
+            "platform": self.platform,
+            "contentType": self.content_type,
         }
         if self.error_code:
             payload["error"] = self.error_code
         if self.result:
             payload["filename"] = self.result.filename
             payload["mediaType"] = self.result.media_type
+            payload["size"] = self.result.path.stat().st_size if self.result.path.exists() else None
         return payload
+
+    def matches_token(self, token: str | None) -> bool:
+        if not token:
+            return False
+        return hmac.compare_digest(self.token, token)
 
 
 class JobStore:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
+        self._idempotency: dict[str, str] = {}
         self._lock = asyncio.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
-    async def create(self, urls: list[str]) -> Job:
-        job = Job(id=uuid.uuid4().hex, urls=urls, token=uuid.uuid4().hex)
+    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+
+    async def create(
+        self,
+        urls: list[str],
+        request_id: str,
+        client_id: str,
+        ttl_seconds: int,
+    ) -> tuple[Job, bool]:
         async with self._lock:
+            existing_id = self._idempotency.get(request_id)
+            if existing_id:
+                existing = self._jobs.get(existing_id)
+                if existing and existing.status not in {EXPIRED}:
+                    return existing, False
+
+            job = Job(
+                id=uuid.uuid4().hex,
+                urls=urls,
+                token=secrets.token_urlsafe(24),
+                request_id=request_id,
+                client_id=client_id,
+                expires_at=time.time() + ttl_seconds,
+            )
             self._jobs[job.id] = job
-        return job
+            self._idempotency[request_id] = job.id
+            return job, True
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
-    async def publish(self, job: Job) -> None:
+    def active_count(self) -> int:
+        return sum(1 for job in self._jobs.values() if job.status in ACTIVE)
+
+    def queued_count(self) -> int:
+        return sum(1 for job in self._jobs.values() if job.status == QUEUED)
+
+    def client_active_count(self, client_id: str) -> int:
+        return sum(
+            1
+            for job in self._jobs.values()
+            if job.client_id == client_id and job.status in ACTIVE
+        )
+
+    async def publish(self, job: Job, force: bool = False) -> None:
+        now = time.time()
+        if not force and now - job.last_publish_at < 0.2 and job.status not in TERMINAL:
+            return
+        job.last_publish_at = now
+        job.touch()
         snapshot = job.snapshot()
+        if not job.history or job.history[-1] != snapshot:
+            job.history.append(snapshot)
+            if len(job.history) > 40:
+                job.history = job.history[-40:]
         for queue in list(job.listeners):
             await queue.put(snapshot)
+
+    def publish_threadsafe(self, job: Job, force: bool = False) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        asyncio.run_coroutine_threadsafe(self.publish(job, force=force), loop)
+
+    async def expire_stale(self, ttl_seconds: int) -> list[Job]:
+        now = time.time()
+        expired: list[Job] = []
+        async with self._lock:
+            for job in list(self._jobs.values()):
+                deadline = job.expires_at or (job.created_at + ttl_seconds)
+                if job.status in TERMINAL and now > deadline:
+                    job.status = EXPIRED
+                    job.message = "La descarga expiro."
+                    job.error_code = "EXPIRED"
+                    job.finished_at = now
+                    expired.append(job)
+                elif job.status in ACTIVE and now > deadline:
+                    job.cancel_event.set()
+                    job.status = EXPIRED
+                    job.message = "La descarga expiro."
+                    job.error_code = "EXPIRED"
+                    job.finished_at = now
+                    expired.append(job)
+        for job in expired:
+            await self.publish(job, force=True)
+        return expired
+
+    async def drop(self, job_id: str) -> None:
+        async with self._lock:
+            job = self._jobs.pop(job_id, None)
+            if job:
+                self._idempotency.pop(job.request_id, None)

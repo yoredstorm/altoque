@@ -11,6 +11,7 @@ def _client(tmp_path: Path, downloader=None) -> TestClient:
         download_root=tmp_path,
         downloader=downloader,
         rate_limit="100/minute",
+        dns_check=False,
     )
     return TestClient(app)
 
@@ -120,9 +121,9 @@ def test_job_reports_progress_and_serves_file(tmp_path: Path):
     job_id = created.json()["id"]
     token = created.json()["token"]
 
-    with client.stream("GET", f"/api/jobs/{job_id}/events") as events:
+    with client.stream("GET", f"/api/jobs/{job_id}/events", params={"token": token}) as events:
         body = "".join(events.iter_text())
-    assert "done" in body
+    assert "READY" in body
 
     file_response = client.get(f"/api/jobs/{job_id}/file", params={"token": token})
     assert file_response.status_code == 200

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import mimetypes
-import subprocess
 import threading
 import zipfile
 from collections.abc import Callable
@@ -9,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.filenames import safe_download_name
+from app.media import needs_transcode, probe_media, transcode_to_mp4
 
 ProgressFn = Callable[[str, int | None], None]
 
@@ -51,6 +51,8 @@ class DownloadResult:
     path: Path
     filename: str
     media_type: str
+    partial: bool = False
+    note: str | None = None
 
 
 def download_media(
@@ -61,6 +63,8 @@ def download_media(
     cancel_event: threading.Event | None = None,
 ) -> DownloadResult:
     dest.mkdir(parents=True, exist_ok=True)
+    if cancel_event and cancel_event.is_set():
+        raise DownloadError("CANCELLED", "La descarga se cancelo.")
     try:
         import yt_dlp
     except ImportError as exc:
@@ -72,14 +76,16 @@ def download_media(
 
     def hook(status: dict) -> None:
         if cancel_event and cancel_event.is_set():
-            raise DownloadError("TIMEOUT", "La descarga tardo demasiado.")
+            raise DownloadError("CANCELLED", "La descarga se cancelo.")
         if status.get("status") == "downloading":
             total = status.get("total_bytes") or status.get("total_bytes_estimate") or 0
             done = status.get("downloaded_bytes") or 0
-            percent = int(done * 100 / total) if total else None
+            if total and done > max_bytes:
+                raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
+            percent = min(int(done * 90 / total), 90) if total else None
             report("Descargando...", percent)
         elif status.get("status") == "finished":
-            report("Preparando archivo...", 96)
+            report("Preparando archivo...", 92)
 
     report("Detectando contenido...", 4)
     opts = {
@@ -87,6 +93,7 @@ def download_media(
         "format": "bv*[vcodec^=avc1]+ba/b[vcodec^=avc1]/bv*+ba/b",
         "merge_output_format": "mp4",
         "noplaylist": False,
+        "playlistend": 20,
         "quiet": True,
         "no_warnings": True,
         "restrictfilenames": True,
@@ -109,7 +116,7 @@ def download_media(
         if looks_like_image_post(exc):
             try:
                 report("Buscando imagenes publicas...", 20)
-                return download_public_images(url, dest, max_bytes)
+                return download_public_images(url, dest, max_bytes, cancel_event=cancel_event)
             except DownloadError:
                 raise
             except Exception as image_exc:
@@ -123,17 +130,21 @@ def download_media(
             "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
         )
 
-    files = [_ensure_compatible(path, dest) for path in files]
+    files = [_ensure_compatible(path, dest, cancel_event) for path in files]
     total_size = sum(path.stat().st_size for path in files)
     if total_size > max_bytes:
         raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
 
     title = ""
+    duration = 0
     if isinstance(info, dict):
         title = str(info.get("title") or info.get("id") or "")
+        duration = int(info.get("duration") or 0)
         entries = info.get("entries")
         if isinstance(entries, list) and entries:
             report(f"Encontramos {len(files)} archivos.", 90)
+    if duration and duration > 180:
+        raise DownloadError("TOO_LARGE", "El video supera la duracion maxima permitida.")
 
     if len(files) == 1:
         media = files[0]
@@ -141,18 +152,23 @@ def download_media(
         filename = safe_download_name(f"{title_stem}{media.suffix}" if title_stem else media.name)
         if Path(filename).suffix.lower() != media.suffix.lower():
             filename = f"{filename}{media.suffix}"
-        report("Descarga iniciada.", 100)
+        report("Archivo listo.", 96)
         return DownloadResult(
             path=media,
             filename=filename,
             media_type=_media_type(media),
         )
 
-    report("Empaquetando carrusel...", 97)
+    report("Empaquetando carrusel...", 94)
     zip_path = dest / "al-toque-carrusel.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for media in files:
-            archive.write(media, arcname=media.name)
+    used_names: set[str] = set()
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
+        for index, media in enumerate(files, start=1):
+            arcname = media.name
+            if arcname in used_names:
+                arcname = f"{index:02d}-{media.name}"
+            used_names.add(arcname)
+            archive.write(media, arcname=arcname)
 
     if zip_path.stat().st_size > max_bytes:
         raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
@@ -160,7 +176,7 @@ def download_media(
     zip_name = safe_download_name(f"{title}.zip" if title else "al-toque-carrusel.zip")
     if not zip_name.endswith(".zip"):
         zip_name = f"{zip_name}.zip"
-    report("Descarga iniciada.", 100)
+    report("Archivo listo.", 96)
     return DownloadResult(
         path=zip_path,
         filename=zip_name,
@@ -168,25 +184,13 @@ def download_media(
     )
 
 
-COMPATIBLE_VIDEO = {".mp4", ".webm"}
-COMPATIBLE_IMAGE = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-
-
-def _ensure_compatible(path: Path, dest: Path) -> Path:
-    suffix = path.suffix.lower()
-    if suffix in COMPATIBLE_VIDEO or suffix in COMPATIBLE_IMAGE or suffix == ".zip":
+def _ensure_compatible(path: Path, dest: Path, cancel_event: threading.Event | None = None) -> Path:
+    if cancel_event and cancel_event.is_set():
+        raise DownloadError("CANCELLED", "La descarga se cancelo.")
+    probe = probe_media(path)
+    if not needs_transcode(path, probe):
         return path
-    target = dest / f"{path.stem}-compat.mp4"
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(path), "-c:v", "libx264", "-c:a", "aac", str(target)],
-            check=True,
-            capture_output=True,
-            timeout=60,
-        )
-    except (subprocess.SubprocessError, OSError):
-        return path
-    return target if target.exists() else path
+    return transcode_to_mp4(path, dest)
 
 
 def _collect_media_files(dest: Path) -> list[Path]:

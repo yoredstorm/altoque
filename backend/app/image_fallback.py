@@ -3,11 +3,13 @@ from __future__ import annotations
 import html
 import json
 import re
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from app.filenames import safe_download_name
+from app.netguard import assert_public_destination
 
 GOOGLEBOT_UA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
 BROWSER_UA = "Mozilla/5.0"
@@ -141,10 +143,18 @@ def extract_image_urls(page: str) -> list[str]:
     return found
 
 
-def download_public_images(url: str, dest: Path, max_bytes: int):
+def download_public_images(
+    url: str,
+    dest: Path,
+    max_bytes: int,
+    cancel_event: threading.Event | None = None,
+    max_items: int = 20,
+):
     from app.downloader import DownloadError, DownloadResult, _media_type
 
     dest.mkdir(parents=True, exist_ok=True)
+    if cancel_event and cancel_event.is_set():
+        raise DownloadError("CANCELLED", "La descarga se cancelo.")
     page = _fetch_page(url)
     host = (urlparse(url).hostname or "").lower()
     if "threads." in host:
@@ -160,17 +170,32 @@ def download_public_images(url: str, dest: Path, max_bytes: int):
             "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
         )
 
+    truncated = len(image_urls) > max_items
+    image_urls = image_urls[:max_items]
     saved: list[Path] = []
+    failed = 0
     total = 0
     for index, image_url in enumerate(image_urls, start=1):
+        if cancel_event and cancel_event.is_set():
+            raise DownloadError("CANCELLED", "La descarga se cancelo.")
         suffix = Path(urlparse(image_url).path).suffix.lower() or ".jpg"
-        target = dest / f"imagen-{index}{suffix}"
-        data = _download_bytes(image_url)
-        total += len(data)
+        target = dest / f"imagen-{index:02d}{suffix}"
+        try:
+            written = _download_to_file(image_url, target, max_bytes - total, cancel_event)
+        except Exception:
+            failed += 1
+            continue
+        total += written
         if total > max_bytes:
             raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
-        target.write_bytes(data)
         saved.append(target)
+
+    if not saved:
+        raise DownloadError(
+            "PRIVATE_OR_UNAVAILABLE",
+            "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
+        )
+    partial = truncated or failed > 0
 
     if len(saved) == 1:
         media = saved[0]
@@ -178,39 +203,85 @@ def download_public_images(url: str, dest: Path, max_bytes: int):
             path=media,
             filename=safe_download_name(f"al-toque-imagen{media.suffix}"),
             media_type=_media_type(media),
+            partial=partial,
+            note="Recuperacion parcial del carrusel." if partial else None,
         )
 
     import zipfile
 
     zip_path = dest / "al-toque-carrusel.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
         for media in saved:
             archive.write(media, arcname=media.name)
     return DownloadResult(
         path=zip_path,
         filename="al-toque-carrusel.zip",
         media_type="application/zip",
+        partial=partial,
+        note="Recuperacion parcial del carrusel." if partial else None,
     )
 
 
+class _SafeRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _assert_fetch_target(newurl, allow_page=True)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _opener():
+    return build_opener(_SafeRedirect)
+
+
+def _assert_fetch_target(url: str, allow_page: bool = False) -> None:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https":
+        raise ValueError("blocked image host")
+    allowed_page = allow_page and any(
+        host == suffix or host.endswith("." + suffix)
+        for suffix in ("instagram.com", "threads.net", "threads.com", "cdninstagram.com", "fbcdn.net")
+    )
+    allowed_image = any(host == suffix or host.endswith("." + suffix) for suffix in ALLOWED_IMAGE_HOST_SUFFIXES)
+    if not (allowed_page or allowed_image):
+        raise ValueError("blocked image host")
+    assert_public_destination(url)
+
+
 def _fetch_page(url: str) -> str:
+    _assert_fetch_target(url, allow_page=True)
     host = (urlparse(url).hostname or "").lower()
     ua = GOOGLEBOT_UA if "threads." in host else BROWSER_UA
     request = Request(url, headers={"User-Agent": ua, "Accept": "text/html"})
-    with urlopen(request, timeout=20) as response:
-        return response.read().decode("utf-8", "replace")
+    with _opener().open(request, timeout=20) as response:
+        data = response.read(2 * 1024 * 1024)
+        return data.decode("utf-8", "replace")
 
 
-def _download_bytes(url: str) -> bytes:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not any(
-        host == suffix or host.endswith("." + suffix) for suffix in ALLOWED_IMAGE_HOST_SUFFIXES
-    ):
-        raise ValueError("blocked image host")
+def _download_to_file(
+    url: str,
+    target: Path,
+    max_bytes: int,
+    cancel_event: threading.Event | None = None,
+) -> int:
+    _assert_fetch_target(url, allow_page=False)
     request = Request(url, headers={"User-Agent": BROWSER_UA, "Referer": "https://www.instagram.com/"})
-    with urlopen(request, timeout=20) as response:
-        return response.read()
+    written = 0
+    with _opener().open(request, timeout=20) as response:
+        content_type = (response.headers.get("Content-Type") or "").lower()
+        if content_type and not content_type.startswith("image/") and "octet-stream" not in content_type:
+            raise ValueError("unexpected media type")
+        with target.open("wb") as handle:
+            while True:
+                if cancel_event and cancel_event.is_set():
+                    raise ValueError("cancelled")
+                chunk = response.read(64 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise ValueError("too large")
+                handle.write(chunk)
+    return written
 
 
 def _threads_json_images(page: str, url: str) -> list[str]:

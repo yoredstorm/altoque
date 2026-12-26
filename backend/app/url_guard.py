@@ -2,24 +2,8 @@ import ipaddress
 import re
 from urllib.parse import urlparse
 
-ALLOWED_SUFFIXES = (
-    "tiktok.com",
-    "instagram.com",
-    "facebook.com",
-    "fb.watch",
-    "x.com",
-    "twitter.com",
-    "threads.net",
-    "threads.com",
-    "youtube.com",
-    "youtu.be",
-    "pinterest.com",
-    "pin.it",
-    "reddit.com",
-    "redd.it",
-    "vimeo.com",
-    "bsky.app",
-)
+from app.adapters import adapter_for_url, is_youtube_short
+from app.normalize import normalize_url
 
 URL_RE = re.compile(r"https://[^\s<>\"']+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,);]!?>\"'"
@@ -75,21 +59,19 @@ def extract_and_validate_url(raw: str) -> str:
     if parsed.port not in (None, 443):
         raise UrlGuardError("INVALID_URL", "El enlace no es valido.")
 
-    if not _host_allowed(host):
+    adapter = adapter_for_url(candidate)
+    if not adapter:
         raise UrlGuardError("UNSUPPORTED_HOST", "Esa red no esta soportada.")
 
-    if host.endswith("youtube.com") or host.endswith("youtu.be"):
-        from app.adapters import is_youtube_short
-
+    if host.endswith("youtube.com") or host.endswith("youtu.be") or host.endswith("youtube-nocookie.com"):
         if host.endswith("youtu.be") or not is_youtube_short(candidate):
             if "/shorts/" not in parsed.path.lower():
                 raise UrlGuardError("UNSUPPORTED_HOST", "Solo se aceptan YouTube Shorts.")
 
-    return candidate
+    if not adapter.is_publication(candidate):
+        raise UrlGuardError("INVALID_URL", "Pega el enlace de una publicacion concreta.")
 
-
-def _host_allowed(host: str) -> bool:
-    return any(host == suffix or host.endswith("." + suffix) for suffix in ALLOWED_SUFFIXES)
+    return normalize_url(candidate)
 
 
 def _is_ip_host(host: str) -> bool:
