@@ -86,6 +86,8 @@ def test_image_fallback_returns_loose_files_instead_of_zip(tmp_path: Path, monke
     assert all(item.path.exists() for item in artifacts)
     assert not list(dest.glob("*.zip"))
     assert result.partial is False
+    assert result.files_recovered == 2
+    assert result.files_total == 2
 
 
 def test_job_serves_each_carousel_file_loose(tmp_path: Path):
@@ -199,3 +201,35 @@ def test_runner_accepts_multi_file_result_payload(tmp_path: Path, monkeypatch):
     )
     assert [item.filename for item in result.artifacts()] == ["foto-1.jpg", "foto-2.jpg"]
     assert [item.path.read_bytes() for item in result.artifacts()] == [b"uno", b"dos"]
+
+
+def test_image_fallback_reports_real_partial_counts(tmp_path: Path, monkeypatch):
+    dest = tmp_path / "dl"
+    dest.mkdir()
+    image_urls = [
+        "https://scontent.cdninstagram.com/v/t51/foto-1.jpg",
+        "https://scontent.cdninstagram.com/v/t51/foto-2.jpg",
+        "https://scontent.cdninstagram.com/v/t51/foto-3.jpg",
+    ]
+    monkeypatch.setattr(image_fallback, "_fetch_page", lambda _url: "<html></html>")
+    monkeypatch.setattr(
+        image_fallback, "extract_instagram_images", lambda _page, _url: image_urls
+    )
+
+    def fake_download(image_url, target, max_bytes, cancel_event=None):
+        if image_url.endswith("foto-2.jpg"):
+            raise RuntimeError("missing")
+        target.write_bytes(b"img")
+        return 3
+
+    monkeypatch.setattr(image_fallback, "_download_to_file", fake_download)
+
+    result = image_fallback.download_public_images(INSTAGRAM_URL, dest, 1024)
+
+    assert result.partial is True
+    assert result.files_recovered == 2
+    assert result.files_total == 3
+    assert [item.filename for item in result.artifacts()] == [
+        "al-toque-01.jpg",
+        "al-toque-02.jpg",
+    ]

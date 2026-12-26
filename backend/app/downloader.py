@@ -83,6 +83,8 @@ class DownloadResult:
     partial: bool = False
     note: str | None = None
     files: list[DownloadArtifact] = field(default_factory=list)
+    files_recovered: int | None = None
+    files_total: int | None = None
 
     def artifacts(self) -> list[DownloadArtifact]:
         if self.files:

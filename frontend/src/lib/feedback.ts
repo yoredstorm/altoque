@@ -1,19 +1,3 @@
-const PLATFORM_TINT: Record<string, number> = {
-  TikTok: 0x25f4ee,
-  Instagram: 0xe1306c,
-  Facebook: 0x4c8dff,
-  X: 0xf6f1ea,
-  Threads: 0xf6f1ea,
-  Pinterest: 0xff4d6d,
-  Reddit: 0xff6a33,
-  Vimeo: 0x3dffb0,
-  Bluesky: 0x4c8dff,
-};
-
-export function platformTint(platform: string): number {
-  return PLATFORM_TINT[platform] ?? 0xff3d6e;
-}
-
 export function detectPlatform(url: string): string {
   const host = safeHost(url);
   if (host.endsWith("tiktok.com")) return "TikTok";

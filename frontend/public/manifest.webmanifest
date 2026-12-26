@@ -1,12 +1,12 @@
 {
   "name": "Al Toque",
   "short_name": "Al Toque",
-  "description": "Pega un enlace y descarga reels e imagenes publicas.",
+  "description": "Pega un enlace y descarga videos e imágenes públicas.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#07060a",
-  "theme_color": "#07060a",
-  "orientation": "portrait",
+  "background_color": "#111113",
+  "theme_color": "#111113",
+  "orientation": "any",
   "display_override": ["standalone", "minimal-ui"],
   "lang": "es",
   "share_target": {

@@ -208,6 +208,14 @@ def _parse_payload(line: bytes) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _optional_count(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value < 0:
+        return None
+    return value
+
+
 def _validated_path(raw_path: object, root: Path) -> Path:
     try:
         path = Path(str(raw_path or "")).resolve()
@@ -226,6 +234,8 @@ def _result_from_payload(payload: dict, dest: Path) -> DownloadResult:
     partial = bool(payload.get("partial"))
     note = payload.get("note")
     note_text = str(note) if note is not None else None
+    files_recovered = _optional_count(payload.get("files_recovered"))
+    files_total = _optional_count(payload.get("files_total"))
     raw_files = payload.get("files")
     if isinstance(raw_files, list) and raw_files:
         artifacts: list[DownloadArtifact] = []
@@ -248,6 +258,8 @@ def _result_from_payload(payload: dict, dest: Path) -> DownloadResult:
             partial=partial,
             note=note_text,
             files=artifacts if len(artifacts) > 1 else [],
+            files_recovered=files_recovered,
+            files_total=files_total,
         )
 
     result_path = _validated_path(payload.get("path"), root)
@@ -259,6 +271,8 @@ def _result_from_payload(payload: dict, dest: Path) -> DownloadResult:
         media_type=media_type,
         partial=partial,
         note=note_text,
+        files_recovered=files_recovered,
+        files_total=files_total,
     )
 
 

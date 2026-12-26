@@ -170,7 +170,8 @@ def download_public_images(
             "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
         )
 
-    truncated = len(image_urls) > max_items
+    discovered = len(image_urls)
+    truncated = discovered > max_items
     image_urls = image_urls[:max_items]
     saved: list[Path] = []
     failed = 0
@@ -205,6 +206,8 @@ def download_public_images(
             media_type=_media_type(media),
             partial=partial,
             note="Recuperacion parcial del carrusel." if partial else None,
+            files_recovered=len(saved),
+            files_total=discovered,
         )
 
     artifacts = [
@@ -223,6 +226,8 @@ def download_public_images(
         partial=partial,
         note="Recuperacion parcial del carrusel." if partial else None,
         files=artifacts,
+        files_recovered=len(saved),
+        files_total=discovered,
     )
 
 

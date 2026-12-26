@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 type InstallSheetProps = {
   ios: boolean;
   onInstall: () => void;
@@ -5,6 +7,12 @@ type InstallSheetProps = {
 };
 
 export default function InstallSheet({ ios, onInstall, onDismiss }: InstallSheetProps) {
+  const primaryRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    primaryRef.current?.focus();
+  }, []);
+
   return (
     <div className="install-overlay" role="presentation" onClick={onDismiss}>
       <div
@@ -28,11 +36,16 @@ export default function InstallSheet({ ios, onInstall, onDismiss }: InstallSheet
         )}
         <div className="install-actions">
           {ios ? null : (
-            <button type="button" className="install-primary" onClick={onInstall}>
+            <button ref={primaryRef} type="button" className="install-primary" onClick={onInstall}>
               Instalar
             </button>
           )}
-          <button type="button" className="install-secondary" onClick={onDismiss}>
+          <button
+            ref={ios ? primaryRef : undefined}
+            type="button"
+            className="install-secondary"
+            onClick={onDismiss}
+          >
             Ahora no
           </button>
         </div>

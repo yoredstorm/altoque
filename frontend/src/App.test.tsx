@@ -97,7 +97,7 @@ describe("App", () => {
     expect(
       await screen.findByText(/TikTok · clip\.mp4 ·/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /listo/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /archivo listo/i })).toBeInTheDocument();
   });
 
   it("returns the button to idle after a successful download", async () => {
@@ -157,6 +157,69 @@ describe("App", () => {
     expect(screen.queryByText(/pinterest, reddit, vimeo y bluesky/i)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /redes soportadas/i }));
     expect(screen.getByText(/pinterest, reddit, vimeo y bluesky/i)).toBeInTheDocument();
+    expect(screen.queryByText(/shorts/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a cancel action while a download is running", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      clipboard: {
+        readText: vi.fn().mockResolvedValue("https://vm.tiktok.com/ZMabcdef/"),
+      },
+    });
+
+    let releaseEvents: (() => void) | undefined;
+    const encoder = new TextEncoder();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.signal?.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
+        if (url.includes("/api/jobs") && !url.includes("/file") && !url.includes("/events") && !url.includes("/cancel")) {
+          return { ok: true, json: async () => ({ id: "job1", token: "tok1" }) };
+        }
+        if (url.includes("/cancel")) {
+          return { ok: true, json: async () => ({ status: "CANCELLED" }) };
+        }
+        if (url.includes("/events")) {
+          return {
+            ok: true,
+            body: {
+              getReader() {
+                return {
+                  read() {
+                    return new Promise((resolve, reject) => {
+                      init?.signal?.addEventListener("abort", () => {
+                        reject(new DOMException("Aborted", "AbortError"));
+                      });
+                      releaseEvents = () =>
+                        resolve({
+                          done: false,
+                          value: encoder.encode(
+                            'data: {"status":"DOWNLOADING","message":"Descargando...","percent":40}\n\n',
+                          ),
+                        });
+                    });
+                  },
+                };
+              },
+            },
+          };
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      }),
+    );
+
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: /pegar y descargar/i }));
+    expect(await screen.findByRole("button", { name: /cancelar/i })).toBeInTheDocument();
+    releaseEvents?.();
+    expect(await screen.findByRole("button", { name: /descargando · 40%/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /cancelar/i }));
+    expect(await screen.findByRole("button", { name: /descarga cancelada/i })).toBeInTheDocument();
   });
 
   it("starts a download when the PWA opens from a shared link", async () => {

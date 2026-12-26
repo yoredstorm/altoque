@@ -88,6 +88,8 @@ def run_worker(url: str, dest: Path, max_bytes: int, emit: EventSink) -> int:
             "media_type": result.media_type,
             "partial": result.partial,
             "note": result.note,
+            "files_recovered": result.files_recovered,
+            "files_total": result.files_total,
             "files": [
                 {
                     "path": str(artifact.path),

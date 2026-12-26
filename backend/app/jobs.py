@@ -78,6 +78,14 @@ class Job:
             payload["filename"] = self.result.filename
             payload["mediaType"] = self.result.media_type
             payload["size"] = sum(sizes)
+            payload["partial"] = bool(self.result.partial)
+            if (
+                self.result.files_recovered is not None
+                and self.result.files_total is not None
+                and self.result.files_total > 0
+            ):
+                payload["filesRecovered"] = self.result.files_recovered
+                payload["filesTotal"] = self.result.files_total
             if len(artifacts) > 1:
                 payload["files"] = [
                     {

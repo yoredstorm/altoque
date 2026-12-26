@@ -1,8 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-
-const PulseScene = lazy(() => import("./components/PulseScene"));
+import { useEffect, useRef, useState } from "react";
+import ActionControl, { type ActionPhase } from "./components/ActionControl";
+import BrandMark from "./components/BrandMark";
 import InstallSheet from "./components/InstallSheet";
-import OrbitRing from "./components/OrbitRing";
 import ShareCatch from "./components/ShareCatch";
 import {
   canShareFiles,
@@ -11,9 +10,10 @@ import {
   triggerBrowserDownload,
   triggerUrlDownload,
   type DownloadPart,
+  type DownloadProgress,
 } from "./lib/download";
 import { extractUrlsFromText } from "./lib/extractUrl";
-import { detectPlatform, formatSuccessMessage, platformTint } from "./lib/feedback";
+import { detectPlatform, formatSuccessMessage } from "./lib/feedback";
 import {
   vibrateCancel,
   vibrateError,
@@ -21,24 +21,23 @@ import {
   vibrateSuccess,
   vibrateTap,
 } from "./lib/haptics";
+import { isIosDevice, isMobileDevice, isStandaloneDisplay, prefersReducedMotion } from "./lib/motion";
 import {
-  enableOrientation,
-  isIosDevice,
-  isLowEndDevice,
-  isStandaloneDisplay,
-  prefersReducedMotion,
-} from "./lib/motion";
-
-type Status = "idle" | "working" | "success" | "error";
+  clipboardFailureMessage,
+  idleHint,
+  labelForJobStatus,
+  humanizeMessage,
+  partialRecoveryMessage,
+} from "./lib/statusCopy";
 
 const RESET_MS = 3000;
 const SHARE_MS = 12000;
-const CATCH_MS = 780;
+const CATCH_MS = 420;
 const IDLE_MESSAGE = "";
 const SEEN_KEY = "altoque-seen";
 const INSTALL_KEY = "altoque-install-hide";
 const PLATFORMS =
-  "TikTok, Instagram, Facebook, X, Threads, Shorts, Pinterest, Reddit, Vimeo y Bluesky";
+  "TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky";
 
 async function readClipboardText(): Promise<string> {
   if (!navigator.clipboard?.readText) {
@@ -95,17 +94,31 @@ async function triggerDownloadParts(parts: DownloadPart[]): Promise<void> {
   }
 }
 
+function actionLabel(
+  phase: ActionPhase,
+  jobStatus: string | undefined,
+  percent: number | null,
+  progressMessage?: string,
+): string {
+  if (phase === "idle") return "Pegar y descargar";
+  if (phase === "reading") return "Leyendo el portapapeles…";
+  if (phase === "transferring") return "Guardando…";
+  if (phase === "success") return "Archivo listo";
+  if (phase === "error") return "No pudimos descargar este enlace";
+  if (phase === "cancelled") return "Descarga cancelada";
+  return labelForJobStatus(jobStatus, percent, progressMessage);
+}
+
 export default function App() {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const sharedHandled = useRef(false);
-  const motionAsked = useRef(false);
   const lastTick = useRef(0);
-  const [status, setStatus] = useState<Status>("idle");
+  const [phase, setPhase] = useState<ActionPhase>("idle");
+  const [jobStatus, setJobStatus] = useState<string | undefined>(undefined);
   const [message, setMessage] = useState(IDLE_MESSAGE);
   const [percent, setPercent] = useState<number | null>(null);
+  const [progressMessage, setProgressMessage] = useState<string | undefined>(undefined);
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDismissed, setInstallDismissed] = useState(() => installHidden());
   const [installReady, setInstallReady] = useState(false);
@@ -113,13 +126,11 @@ export default function App() {
   const [shareUntil, setShareUntil] = useState(0);
   const [catching, setCatching] = useState(false);
   const [catchPlatform, setCatchPlatform] = useState("Enlace");
-  const [catchTint, setCatchTint] = useState<number | null>(null);
   const [showPlatforms, setShowPlatforms] = useState(false);
-  const [magnet, setMagnet] = useState({ x: 0, y: 0 });
-  const fancy = !prefersReducedMotion() && !isLowEndDevice();
+  const mobile = isMobileDevice();
   const ios = isIosDevice();
 
-  const busy = status === "working";
+  const busy = phase === "reading" || phase === "working" || phase === "transferring";
   const canShareLast = Boolean(lastFile && canShareFiles(lastFile.blob, lastFile.filename));
   const installOpen =
     installReady &&
@@ -130,16 +141,17 @@ export default function App() {
     Boolean(installEvent || ios);
 
   useEffect(() => {
-    if (status !== "success" && status !== "error") {
+    if (phase !== "success" && phase !== "error" && phase !== "cancelled") {
       return;
     }
     const timer = window.setTimeout(() => {
-      setStatus("idle");
+      setPhase("idle");
+      setJobStatus(undefined);
       setMessage(IDLE_MESSAGE);
       setPercent(null);
     }, RESET_MS);
     return () => window.clearTimeout(timer);
-  }, [status]);
+  }, [phase]);
 
   useEffect(() => {
     if (!shareUntil) {
@@ -221,7 +233,8 @@ export default function App() {
   }, []);
 
   function fail(nextMessage: string) {
-    setStatus("error");
+    setPhase("error");
+    setJobStatus("FAILED");
     setMessage(nextMessage);
     setPercent(null);
     vibrateError();
@@ -232,25 +245,29 @@ export default function App() {
     setInstallDismissed(true);
   }
 
-  async function askMotion() {
-    if (motionAsked.current) {
-      return;
+  function applyProgress(progress: DownloadProgress) {
+    setJobStatus(progress.status);
+    setPercent(progress.percent);
+    setProgressMessage(progress.message);
+    setMessage(labelForJobStatus(progress.status, progress.percent, progress.message));
+    if (progress.percent != null) {
+      const bucket = Math.floor(progress.percent / 25);
+      if (bucket > lastTick.current && progress.percent < 100) {
+        lastTick.current = bucket;
+        vibrateProgress();
+      }
     }
-    motionAsked.current = true;
-    await enableOrientation();
   }
 
   async function catchAndDownload(raw: string) {
     const urls = extractUrlsFromText(raw);
     const platform = urls[0] ? detectPlatform(urls[0]) : "Enlace";
     setCatchPlatform(platform);
-    setCatchTint(platformTint(platform));
     setCatching(true);
     setMessage(`${platform} recibido`);
     vibrateTap();
     await new Promise((resolve) => window.setTimeout(resolve, catchDelay()));
     setCatching(false);
-    setCatchTint(null);
     await downloadFromText(raw);
   }
 
@@ -268,47 +285,41 @@ export default function App() {
     const fresh = urls.filter((url) => !seenUrls().has(url));
     const target = fresh.length ? fresh : urls;
     if (!fresh.length) {
-      setMessage("Ese enlace ya se descargo en esta sesion. Bajando otra vez...");
+      setMessage("Ese enlace ya se descargó en esta sesión. Bajando otra vez…");
     }
 
     inFlight.current = true;
     lastTick.current = 0;
     const controller = new AbortController();
     abortRef.current = controller;
-    setStatus("working");
-    setMessage(urls.length > 1 ? `Preparando ${urls.length} enlaces...` : "Descargando...");
+    setPhase("working");
+    setJobStatus(urls.length > 1 ? "QUEUED" : "ANALYZING");
+    setMessage(urls.length > 1 ? `Preparando ${urls.length} enlaces…` : "Detectando publicación…");
     setPercent(null);
 
     try {
-      const file = await requestDownloadMany(
-        target,
-        (progress) => {
-          setMessage(progress.message);
-          setPercent(progress.percent);
-          if (progress.percent != null) {
-            const bucket = Math.floor(progress.percent / 25);
-            if (bucket > lastTick.current && progress.percent < 100) {
-              lastTick.current = bucket;
-              vibrateProgress();
-            }
-          }
-        },
-        controller.signal,
-      );
+      const file = await requestDownloadMany(target, applyProgress, controller.signal);
+      setPhase("transferring");
+      setJobStatus("READY");
+      setPercent(100);
+      setMessage("Guardando…");
+
       if (file.parts && file.parts.length > 0) {
         await triggerDownloadParts(file.parts);
         setLastFile(null);
         rememberUrls(target);
-        setStatus("success");
+        setPhase("success");
         setPercent(100);
         setMessage(
-          file.savedViaBrowser
-            ? `Descarga iniciada: ${file.parts.length} archivos. Revisa las descargas del navegador.`
-            : formatSuccessMessage({
-                platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
-                filename: `${file.parts.length} archivos`,
-                size: file.size,
-              }),
+          file.partial
+            ? partialRecoveryMessage(file.filesRecovered, file.filesTotal)
+            : file.savedViaBrowser
+              ? `Descarga iniciada: ${file.parts.length} archivos. Revisa las descargas del navegador.`
+              : formatSuccessMessage({
+                  platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
+                  filename: `${file.parts.length} archivos`,
+                  size: file.size,
+                }),
         );
         vibrateSuccess();
         return;
@@ -321,28 +332,30 @@ export default function App() {
         setLastFile(null);
       }
       rememberUrls(target);
-      setStatus("success");
+      setPhase("success");
       setPercent(100);
       setMessage(
-        file.savedViaBrowser
-          ? "Descarga iniciada. Revisa las descargas del navegador."
-          : formatSuccessMessage({
-              platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
-              filename: file.filename,
-              size: file.size,
-            }),
+        file.partial
+          ? partialRecoveryMessage(file.filesRecovered, file.filesTotal)
+          : file.savedViaBrowser
+            ? "Descarga iniciada. Revisa las descargas del navegador."
+            : formatSuccessMessage({
+                platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
+                filename: file.filename,
+                size: file.size,
+              }),
       );
       vibrateSuccess();
     } catch (error) {
-      const nextMessage = error instanceof Error ? error.message : "No se pudo descargar.";
-      if (nextMessage === "Descarga cancelada." || controller.signal.aborted) {
-        setStatus("idle");
+      const nextMessage = humanizeMessage(
+        error instanceof Error ? error.message : "No pudimos descargar este enlace.",
+      );
+      if (nextMessage === "Descarga cancelada" || nextMessage === "Descarga cancelada." || controller.signal.aborted) {
+        setPhase("cancelled");
+        setJobStatus("CANCELLED");
         setPercent(null);
-        setMessage("Descarga cancelada.");
+        setMessage("Descarga cancelada");
         vibrateCancel();
-        window.setTimeout(() => {
-          setMessage((current) => (current === "Descarga cancelada." ? IDLE_MESSAGE : current));
-        }, 1600);
         return;
       }
       fail(nextMessage);
@@ -354,22 +367,26 @@ export default function App() {
 
   async function handlePasteAndDownload() {
     vibrateTap();
-    void askMotion();
 
     if (busy) {
-      abortRef.current?.abort();
       return;
     }
 
-    setStatus("working");
-    setMessage("Leyendo el portapapeles...");
+    setPhase("reading");
+    setJobStatus(undefined);
+    setMessage("Leyendo el portapapeles…");
+    setPercent(null);
 
     try {
       const text = await readClipboardText();
       await downloadFromText(text);
     } catch {
-      fail("No pude leer el portapapeles. Copia el enlace y pegalo con Ctrl+V.");
+      fail(clipboardFailureMessage(mobile));
     }
+  }
+
+  function handleCancel() {
+    abortRef.current?.abort();
   }
 
   async function handleInstall() {
@@ -392,163 +409,75 @@ export default function App() {
     }
   }
 
-  function magnetFromEvent(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!fancy || !wrapRef.current) {
-      return;
-    }
-    const rect = wrapRef.current.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) / rect.width - 0.5) * 16;
-    const y = ((event.clientY - rect.top) / rect.height - 0.5) * 16;
-    setMagnet({
-      x: Math.max(-10, Math.min(10, x)),
-      y: Math.max(-10, Math.min(10, y)),
-    });
-  }
-
-  function resetMagnet() {
-    setMagnet({ x: 0, y: 0 });
-  }
-
-  const buttonLabel =
-    status === "working"
-      ? "Cancelar"
-      : status === "success"
-        ? "Listo"
-        : "Pegar y descargar";
+  const label = actionLabel(phase, jobStatus, percent, progressMessage);
+  const statusTone =
+    phase === "error" ? "error" : phase === "success" ? "success" : message ? "default" : "muted";
 
   return (
-    <main
-      className="stage relative min-h-dvh overflow-hidden bg-void text-ink"
-      data-status={status}
-      data-catching={catching ? "true" : "false"}
-    >
-      <Suspense fallback={<div className="pulse-fallback pointer-events-none absolute inset-0" />}>
-        <PulseScene status={status} anchorRef={buttonRef} catching={catching} tint={catchTint} />
-      </Suspense>
-      <div className="stage-scrim-top pointer-events-none absolute inset-x-0 top-0 z-[1]" />
-      <div className="stage-scrim-bottom pointer-events-none absolute inset-x-0 bottom-0 z-[1]" />
-      {catching ? <ShareCatch platform={catchPlatform} /> : null}
+    <main className="app-shell" data-phase={phase} data-catching={catching ? "true" : "false"}>
+      <div className="app-column">
+        <header className="app-header">
+          <BrandMark />
+        </header>
 
-      <header className="stage-header absolute inset-x-0 z-10 px-6 text-center">
-        <img
-          src="/logo.png"
-          alt="Al Toque"
-          className="stage-logo mx-auto h-auto w-[min(78vw,18.5rem)] sm:w-[22rem]"
-        />
-        <p className="stage-tagline mt-3 text-base font-medium sm:text-lg">
-          Un toque. El reel queda tuyo.
-        </p>
-      </header>
+        <section className="app-main" aria-labelledby="app-title">
+          <h1 id="app-title" className="app-title">
+            Descarga lo que quieres guardar.
+          </h1>
+          {phase === "idle" && !message ? <p className="app-hint">{idleHint(mobile)}</p> : null}
+          {catching ? <ShareCatch platform={catchPlatform} /> : null}
 
-      <div
-        ref={wrapRef}
-        className="stage-cta-wrap absolute z-10"
-        style={{ ["--mx" as string]: `${magnet.x}px`, ["--my" as string]: `${magnet.y}px` }}
-        onPointerDown={magnetFromEvent}
-        onPointerMove={(event) => {
-          if (event.buttons) {
-            magnetFromEvent(event);
-          }
-        }}
-        onPointerUp={resetMagnet}
-        onPointerCancel={resetMagnet}
-        onPointerLeave={resetMagnet}
-      >
-        <OrbitRing status={status} percent={percent} />
-        {status === "success" ? <span className="success-burst" aria-hidden="true" /> : null}
-        <button
-          ref={buttonRef}
-          type="button"
-          onClick={handlePasteAndDownload}
-          aria-busy={busy}
-          aria-label={buttonLabel}
-          data-status={status}
-          data-glass={fancy ? "true" : "false"}
-          className={`paste-btn stage-cta grid h-full w-full place-items-center rounded-full text-center font-display text-2xl leading-tight text-void transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-void sm:text-[1.7rem] ${
-            status === "success"
-              ? "bg-ok"
-              : status === "error"
-                ? "bg-warn"
-                : "bg-pulse"
-          }`}
-        >
-          {status === "working" ? (
-            <span className="flex flex-col items-center gap-1">
-              <span>Cancelar</span>
-              {percent != null ? <span className="text-lg font-sans font-semibold">{percent}%</span> : null}
-            </span>
-          ) : status === "success" ? (
-            <span className="flex flex-col items-center gap-2">
-              <CheckIcon />
-              Listo
-            </span>
-          ) : (
-            <span>
-              Pegar y
-              <br />
-              descargar
-            </span>
-          )}
-        </button>
-      </div>
+          <ActionControl
+            phase={phase}
+            label={label}
+            percent={percent}
+            busy={busy}
+            onActivate={() => {
+              void handlePasteAndDownload();
+            }}
+          />
 
-      <div className="stage-feedback absolute left-1/2 z-10 w-[min(92vw,24rem)] -translate-x-1/2">
-        <p
-          className={`text-center text-base font-medium leading-6 ${
-            message
-              ? `status-chip ${
-                  status === "error" ? "text-warn" : status === "success" ? "text-ok" : "text-ink"
-                }`
-              : "sr-only"
-          }`}
-          role="status"
-        >
-          {message}
-        </p>
+          <div className="secondary-actions">
+            {busy && phase !== "reading" ? (
+              <button type="button" className="text-btn" onClick={handleCancel}>
+                Cancelar
+              </button>
+            ) : null}
+            {canShareLast && lastFile ? (
+              <button type="button" className="text-btn" onClick={handleShareFile}>
+                Compartir archivo
+              </button>
+            ) : null}
+          </div>
 
-        {canShareLast && lastFile ? (
+          <p
+            className={`app-status${message && message === label ? " sr-only" : ""}`}
+            data-tone={statusTone}
+            role="status"
+            aria-live="polite"
+          >
+            {message}
+          </p>
+        </section>
+
+        <footer className="app-footer">
+          <p className="app-legal">Solo contenido público. Descarga lo que tengas derecho a guardar.</p>
           <button
             type="button"
-            onClick={handleShareFile}
-            className="mx-auto mt-3 block min-h-11 text-sm font-medium text-ink underline decoration-ink/50 underline-offset-4"
+            className="text-btn"
+            aria-expanded={showPlatforms}
+            onClick={() => setShowPlatforms((open) => !open)}
           >
-            Compartir archivo
+            Redes soportadas
           </button>
-        ) : null}
+          {showPlatforms ? <p className="app-platforms">{PLATFORMS}.</p> : null}
+        </footer>
       </div>
-
-      <footer className="stage-footer absolute inset-x-0 z-10 px-6 text-center text-sm leading-6">
-        <p>Solo contenido público. Descarga lo que tengas derecho a guardar.</p>
-        <button
-          type="button"
-          className="mt-1 min-h-11 font-medium underline decoration-ink/60 underline-offset-4"
-          aria-expanded={showPlatforms}
-          onClick={() => setShowPlatforms((open) => !open)}
-        >
-          Redes soportadas
-        </button>
-        {showPlatforms ? <p className="stage-platforms mt-1">{PLATFORMS}.</p> : null}
-      </footer>
 
       {installOpen ? (
         <InstallSheet ios={ios && !installEvent} onInstall={handleInstall} onDismiss={dismissInstall} />
       ) : null}
     </main>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-8 w-8" aria-hidden="true">
-      <path
-        d="M5 12.5 10 17.5 19 7.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
 

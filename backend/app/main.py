@@ -287,6 +287,11 @@ def create_app(
                         )
                     )
             first = artifacts[0]
+            recovered_counts = [item.files_recovered for item in results]
+            total_counts = [item.files_total for item in results]
+            counts_known = all(count is not None for count in recovered_counts) and all(
+                count is not None for count in total_counts
+            )
             final = DownloadResult(
                 path=first.path,
                 filename=first.filename,
@@ -297,6 +302,8 @@ def create_app(
                     None,
                 ),
                 files=artifacts,
+                files_recovered=sum(count or 0 for count in recovered_counts) if counts_known else None,
+                files_total=sum(count or 0 for count in total_counts) if counts_known else None,
             )
         _enforce_result_limits(final)
         return final
@@ -655,6 +662,8 @@ def _zip_result(result: DownloadResult, dest: Path) -> DownloadResult:
         media_type="application/zip",
         partial=result.partial,
         note=result.note,
+        files_recovered=result.files_recovered,
+        files_total=result.files_total,
     )
 
 

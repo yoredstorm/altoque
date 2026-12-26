@@ -1,12 +1,12 @@
 # Al Toque
 
-Descargador web de un solo boton para videos e imagenes publicas autorizadas de TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky.
+Descargador web de un solo botón para videos e imágenes públicas autorizadas de TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky.
 
-La complejidad vive en el motor. La interfaz sigue siendo una sola pantalla: **Un toque. El reel queda tuyo.**
+La complejidad vive en el motor. La interfaz sigue siendo una sola pantalla: **Descarga lo que quieres guardar.**
 
 ## Stack
 
-- Frontend: React 19, Vite, TypeScript, Tailwind CSS, Three.js, PWA
+- Frontend: React 19, Vite, TypeScript, Tailwind CSS, PWA
 - Backend: Python 3.12+, FastAPI, yt-dlp, ffmpeg
 - Deploy: Docker Compose + nginx, o frontend en Vercel y API en Render
 

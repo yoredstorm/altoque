@@ -123,4 +123,44 @@ describe("requestDownloadMany carousel", () => {
     expect(outcome.parts?.map((part) => part.filename)).toEqual(["a.jpg", "b.jpg"]);
     expect(outcome.count).toBe(2);
   });
+
+  it("forwards job status and real percent to the progress callback", async () => {
+    const progress: Array<{ status?: string; percent: number | null }> = [];
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url === "/api/jobs") {
+        return { ok: true, json: async () => ({ id: "job3", token: "tok3" }) };
+      }
+      if (url.includes("/events")) {
+        return sseResponse([
+          { status: "ANALYZING", message: "Detectando contenido...", percent: 4 },
+          { status: "DOWNLOADING", message: "Descargando...", percent: 40 },
+          { status: "READY", message: "Archivo listo.", percent: 100, size: 5 },
+        ]);
+      }
+      if (url.includes("/file")) {
+        return {
+          ok: true,
+          headers: new Headers({
+            "content-disposition": 'attachment; filename="clip.mp4"',
+            "content-type": "video/mp4",
+            "content-length": "5",
+          }),
+          blob: async () => new Blob(["video"], { type: "video/mp4" }),
+        };
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await requestDownloadMany(["https://vm.tiktok.com/ZMabcdef/"], (event) => {
+      progress.push({ status: event.status, percent: event.percent });
+    });
+
+    expect(progress).toEqual([
+      { status: "ANALYZING", percent: 4 },
+      { status: "DOWNLOADING", percent: 40 },
+      { status: "READY", percent: 100 },
+    ]);
+  });
 });

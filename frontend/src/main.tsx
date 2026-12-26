@@ -13,9 +13,9 @@ class RootErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   render() {
     if (this.state.failed) {
       return (
-        <main className="stage relative min-h-dvh overflow-hidden bg-void text-ink">
-          <p className="stage-tagline px-6 pt-16 text-center text-base">
-            Recarga la pagina para volver a abrir Al Toque.
+        <main className="app-shell">
+          <p className="app-status px-6 pt-16 text-center">
+            Recarga la página para volver a abrir Al Toque.
           </p>
         </main>
       );

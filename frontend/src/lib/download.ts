@@ -8,6 +8,12 @@ export type ApiError = {
 export type DownloadProgress = {
   message: string;
   percent: number | null;
+  status?: string;
+  itemsProcessed?: number;
+  itemsTotal?: number;
+  filesRecovered?: number;
+  filesTotal?: number;
+  partial?: boolean;
 };
 
 export type DownloadPart = {
@@ -26,6 +32,9 @@ export type DownloadOutcome = {
   savedViaBrowser: boolean;
   parts?: DownloadPart[];
   count?: number;
+  partial?: boolean;
+  filesRecovered?: number;
+  filesTotal?: number;
 };
 
 type JobFileInfo = {
@@ -38,6 +47,23 @@ type JobFileInfo = {
 type JobReady = {
   size: number | null;
   files?: JobFileInfo[];
+  partial?: boolean;
+  filesRecovered?: number;
+  filesTotal?: number;
+  message?: string;
+};
+
+type JobSnapshot = {
+  status: string;
+  message: string;
+  percent: number | null;
+  size?: number | null;
+  files?: JobFileInfo[];
+  itemsProcessed?: number;
+  itemsTotal?: number;
+  filesRecovered?: number;
+  filesTotal?: number;
+  partial?: boolean;
 };
 
 type JobHandle = {
@@ -163,13 +189,13 @@ async function watchJob(
       attempts += 1;
       const recovered = await recoverJob(job);
       if (recovered.status === "ready") {
-        return { size: recovered.size, files: recovered.files };
+        return recovered.ready ?? { size: recovered.size, files: recovered.files };
       }
       if (recovered.status === "failed") {
         throw error instanceof Error ? error : new Error("No se pudo descargar.");
       }
       if (attempts >= 4) {
-        throw new Error("Se perdio el seguimiento de la descarga.");
+        throw new Error("Se perdió el seguimiento de la descarga.");
       }
       await wait(300 * 2 ** attempts);
     }
@@ -203,28 +229,22 @@ async function readEventStream(
     for (const chunk of chunks) {
       const line = chunk.split("\n").find((item) => item.startsWith("data: "));
       if (!line) continue;
-      const payload = JSON.parse(line.slice(6)) as {
-        status: string;
-        message: string;
-        percent: number | null;
-        size?: number | null;
-        files?: JobFileInfo[];
-      };
-      onProgress?.({ message: payload.message, percent: payload.percent });
+      const payload = JSON.parse(line.slice(6)) as JobSnapshot;
+      onProgress?.(progressFromSnapshot(payload));
       if (TERMINAL_BAD.has(payload.status)) {
         throw new Error(payload.message || "No se pudo descargar.");
       }
       if (TERMINAL_OK.has(payload.status)) {
-        return { size: payload.size ?? null, files: payload.files };
+        return readyFromSnapshot(payload);
       }
     }
   }
 
   const recovered = await recoverJob(job);
   if (recovered.status === "ready") {
-    return { size: recovered.size, files: recovered.files };
+    return recovered.ready ?? { size: recovered.size, files: recovered.files };
   }
-  throw new Error("Se perdio el seguimiento de la descarga.");
+  throw new Error("Se perdió el seguimiento de la descarga.");
 }
 
 async function recoverJob(
@@ -233,6 +253,7 @@ async function recoverJob(
   status: "ready" | "failed" | "active";
   size: number | null;
   files?: JobFileInfo[];
+  ready?: JobReady;
 }> {
   try {
     const response = await fetch(
@@ -241,14 +262,10 @@ async function recoverJob(
     if (!response.ok) {
       return { status: "failed", size: null };
     }
-    const payload = (await response.json()) as {
-      status: string;
-      message?: string;
-      size?: number | null;
-      files?: JobFileInfo[];
-    };
+    const payload = (await response.json()) as JobSnapshot;
     if (TERMINAL_OK.has(payload.status)) {
-      return { status: "ready", size: payload.size ?? null, files: payload.files };
+      const ready = readyFromSnapshot(payload);
+      return { status: "ready", size: ready.size, files: ready.files, ready };
     }
     if (TERMINAL_BAD.has(payload.status)) {
       throw new Error(payload.message || "No se pudo descargar.");
@@ -269,26 +286,29 @@ async function fetchJobFile(
 ): Promise<DownloadOutcome> {
   const files = ready?.files;
   if (files && files.length > 1) {
-    return fetchJobParts(job, files, signal);
+    return withReadyMeta(await fetchJobParts(job, files, signal), ready);
   }
 
   const fileUrl = apiUrl(`/api/jobs/${job.id}/file?token=${encodeURIComponent(job.token)}`);
   const knownSize = ready?.size ?? null;
   if (knownSize != null && knownSize > BLOB_LIMIT) {
     triggerUrlDownload(fileUrl);
-    return {
-      filename: "al-toque-media",
-      size: knownSize,
-      type: "application/octet-stream",
-      savedViaBrowser: true,
-    };
+    return withReadyMeta(
+      {
+        filename: "al-toque-media",
+        size: knownSize,
+        type: "application/octet-stream",
+        savedViaBrowser: true,
+      },
+      ready,
+    );
   }
 
   const fileResponse = await fetch(fileUrl, { signal });
   if (!fileResponse.ok) {
     throw new Error(await readError(fileResponse));
   }
-  return toOutcome(fileResponse);
+  return withReadyMeta(await toOutcome(fileResponse), ready);
 }
 
 async function fetchJobParts(
@@ -360,7 +380,43 @@ async function readError(response: Response): Promise<string> {
   } catch {
     // Keep the generic message when the API does not return JSON.
   }
-  return "No se pudo descargar este enlace.";
+  return "No pudimos descargar este enlace.";
+}
+
+function progressFromSnapshot(payload: JobSnapshot): DownloadProgress {
+  return {
+    message: payload.message,
+    percent: payload.percent,
+    status: payload.status,
+    itemsProcessed: payload.itemsProcessed,
+    itemsTotal: payload.itemsTotal,
+    filesRecovered: payload.filesRecovered,
+    filesTotal: payload.filesTotal,
+    partial: payload.partial,
+  };
+}
+
+function readyFromSnapshot(payload: JobSnapshot): JobReady {
+  return {
+    size: payload.size ?? null,
+    files: payload.files,
+    partial: payload.partial,
+    filesRecovered: payload.filesRecovered,
+    filesTotal: payload.filesTotal,
+    message: payload.message,
+  };
+}
+
+function withReadyMeta(outcome: DownloadOutcome, ready?: JobReady): DownloadOutcome {
+  if (!ready) {
+    return outcome;
+  }
+  return {
+    ...outcome,
+    partial: ready.partial,
+    filesRecovered: ready.filesRecovered,
+    filesTotal: ready.filesTotal,
+  };
 }
 
 function isCompatibilityFailure(error: unknown): boolean {
