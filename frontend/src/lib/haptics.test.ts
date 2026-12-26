@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  vibrateCancel,
+  vibratePartial,
   vibrateError,
   vibrateProgress,
   vibrateSuccess,
@@ -19,11 +19,11 @@ describe("haptics", () => {
     expect(vibrate).toHaveBeenCalledWith([22, 36, 28]);
   });
 
-  it("vibrates twice on error when the API exists", () => {
+  it("vibrates once on error when the API exists", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
     vibrateError();
-    expect(vibrate).toHaveBeenCalledWith([30, 40, 30]);
+    expect(vibrate).toHaveBeenCalledWith(65);
   });
 
   it("vibrates a short tap and a progress tick", () => {
@@ -35,11 +35,11 @@ describe("haptics", () => {
     expect(vibrate).toHaveBeenNthCalledWith(2, 10);
   });
 
-  it("vibrates a cancel pattern", () => {
+  it("vibrates a partial pulse", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
-    vibrateCancel();
-    expect(vibrate).toHaveBeenCalledWith([16, 28, 16]);
+    vibratePartial();
+    expect(vibrate).toHaveBeenCalledWith(32);
   });
 
   it("does nothing when vibrate is unavailable", () => {

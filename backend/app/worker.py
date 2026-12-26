@@ -52,7 +52,15 @@ def run_worker(url: str, dest: Path, max_bytes: int, emit: EventSink) -> int:
         emit({"type": "progress", "message": message, "percent": percent})
 
     try:
-        result = download_media(url, dest, max_bytes, progress=progress)
+        indices = json.loads(os.environ.get("ALTOQUE_RETRY", "null"))
+        mode = os.environ.get("ALTOQUE_MODE", "auto")
+        if indices:
+            from app.image_fallback import download_public_images
+            result = download_public_images(url, dest, max_bytes, retry_indices=indices)
+        elif mode != "auto":
+            result = download_media(url, dest, max_bytes, progress=progress, mode=mode)
+        else:
+            result = download_media(url, dest, max_bytes, progress=progress)
     except DownloadError as exc:
         logger.error(
             "worker.error host=%s code=%s message=%s detail=%s",
@@ -87,6 +95,7 @@ def run_worker(url: str, dest: Path, max_bytes: int, emit: EventSink) -> int:
             "filename": result.filename,
             "media_type": result.media_type,
             "partial": result.partial,
+            "missing": result.missing,
             "note": result.note,
             "files_recovered": result.files_recovered,
             "files_total": result.files_total,

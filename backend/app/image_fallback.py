@@ -149,6 +149,7 @@ def download_public_images(
     max_bytes: int,
     cancel_event: threading.Event | None = None,
     max_items: int = 20,
+    retry_indices: list[int] | None = None,
 ):
     from app.downloader import DownloadArtifact, DownloadError, DownloadResult, _media_type
 
@@ -170,25 +171,29 @@ def download_public_images(
             "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
         )
 
-    discovered = len(image_urls)
+    selected = set(retry_indices or [])
+    discovered = len(selected) if selected else len(image_urls)
     truncated = discovered > max_items
     image_urls = image_urls[:max_items]
     saved: list[Path] = []
-    failed = 0
+    missing = selected.copy()
     total = 0
     for index, image_url in enumerate(image_urls, start=1):
         if cancel_event and cancel_event.is_set():
             raise DownloadError("CANCELLED", "La descarga se cancelo.")
+        if selected and index not in selected:
+            continue
         suffix = Path(urlparse(image_url).path).suffix.lower() or ".jpg"
         target = dest / f"imagen-{index:02d}{suffix}"
         try:
             written = _download_to_file(image_url, target, max_bytes - total, cancel_event)
         except Exception:
-            failed += 1
+            missing.add(index)
             continue
         total += written
         if total > max_bytes:
             raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
+        missing.discard(index)
         saved.append(target)
 
     if not saved:
@@ -196,7 +201,7 @@ def download_public_images(
             "PRIVATE_OR_UNAVAILABLE",
             "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
         )
-    partial = truncated or failed > 0
+    partial = truncated or bool(missing)
 
     if len(saved) == 1:
         media = saved[0]
@@ -208,15 +213,16 @@ def download_public_images(
             note="Recuperacion parcial del carrusel." if partial else None,
             files_recovered=len(saved),
             files_total=discovered,
+            missing=sorted(missing),
         )
 
     artifacts = [
         DownloadArtifact(
             path=media,
-            filename=safe_download_name(f"al-toque-{index:02d}{media.suffix}"),
+            filename=safe_download_name(f"al-toque-{media.stem.split('-')[-1]}{media.suffix}"),
             media_type=_media_type(media),
         )
-        for index, media in enumerate(saved, start=1)
+        for media in saved
     ]
     first = artifacts[0]
     return DownloadResult(
@@ -228,6 +234,7 @@ def download_public_images(
         files=artifacts,
         files_recovered=len(saved),
         files_total=discovered,
+        missing=sorted(missing),
     )
 
 

@@ -8,9 +8,7 @@ afterEach(() => {
 
 function sseResponse(events: unknown[]) {
   const encoder = new TextEncoder();
-  const payload = events
-    .map((event) => `data: ${JSON.stringify(event)}\n\n`)
-    .join("");
+  const payload = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
   return {
     ok: true,
     body: {
@@ -69,15 +67,10 @@ describe("requestDownloadMany carousel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const outcome = await requestDownloadMany([
-      "https://www.instagram.com/p/AbCdEf123/",
-    ]);
+    const outcome = await requestDownloadMany(["https://www.instagram.com/p/AbCdEf123/"]);
 
     expect(outcome.count).toBe(2);
-    expect(outcome.parts?.map((part) => part.filename)).toEqual([
-      "foto-1.jpg",
-      "foto-2.jpg",
-    ]);
+    expect(outcome.parts?.map((part) => part.filename)).toEqual(["foto-1.jpg", "foto-2.jpg"]);
     expect(outcome.parts?.every((part) => part.blob instanceof Blob)).toBe(true);
     expect(calls.some((url) => url.includes("/files/1?token=tok1"))).toBe(true);
     expect(calls.some((url) => url.includes("/files/2?token=tok1"))).toBe(true);
@@ -116,9 +109,7 @@ describe("requestDownloadMany carousel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const outcome = await requestDownloadMany([
-      "https://www.instagram.com/p/AbCdEf123/",
-    ]);
+    const outcome = await requestDownloadMany(["https://www.instagram.com/p/AbCdEf123/"]);
 
     expect(outcome.parts?.map((part) => part.filename)).toEqual(["a.jpg", "b.jpg"]);
     expect(outcome.count).toBe(2);
@@ -163,4 +154,22 @@ describe("requestDownloadMany carousel", () => {
       { status: "READY", percent: 100 },
     ]);
   });
+});
+
+it("resumes a partial job without submitting another download", async () => {
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path.includes("/events"))
+      return sseResponse([
+        { status: "READY", partial: true, missing: [2], filesTotal: 2, filesRecovered: 1 },
+      ]);
+    if (path.includes("/file")) return new Response("image");
+    throw new Error("unexpected job");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const file = await requestDownloadMany([], undefined, undefined, {
+    resume: { id: "abc", token: "secret", requestId: "existing" },
+  });
+  expect(file.missing).toEqual([2]);
+  expect(file.partial).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });

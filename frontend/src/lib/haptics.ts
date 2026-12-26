@@ -2,7 +2,11 @@ function vibrate(pattern: number | number[]): void {
   if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") {
     return;
   }
-  navigator.vibrate(pattern);
+  try {
+    navigator.vibrate(pattern);
+  } catch {
+    /* Optional device feedback. */
+  }
 }
 
 export function vibrateTap(): void {
@@ -18,9 +22,9 @@ export function vibrateSuccess(): void {
 }
 
 export function vibrateError(): void {
-  vibrate([30, 40, 30]);
+  vibrate(65);
 }
 
-export function vibrateCancel(): void {
-  vibrate([16, 28, 16]);
+export function vibratePartial(): void {
+  vibrate(32);
 }

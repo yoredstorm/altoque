@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import Options from "./components/Options";
+import { Receiver, Transfer } from "./components/Transfer";
+import { duplicate, remember, pocket } from "./lib/pocket";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import ActionControl, { type ActionPhase } from "./components/ActionControl";
 import BrandMark from "./components/BrandMark";
 import InstallSheet from "./components/InstallSheet";
 import ShareCatch from "./components/ShareCatch";
 import {
-  canShareFiles,
+  type JobHandle,
+  type Mode,
   requestDownloadMany,
-  shareDownloadedFile,
   triggerBrowserDownload,
   triggerUrlDownload,
   type DownloadPart,
@@ -15,7 +18,7 @@ import {
 import { extractUrlsFromText } from "./lib/extractUrl";
 import { detectPlatform, formatSuccessMessage } from "./lib/feedback";
 import {
-  vibrateCancel,
+  vibratePartial,
   vibrateError,
   vibrateProgress,
   vibrateSuccess,
@@ -31,33 +34,19 @@ import {
 } from "./lib/statusCopy";
 
 const RESET_MS = 3000;
-const SHARE_MS = 12000;
+const SHARE_MS = 90000;
 const CATCH_MS = 420;
 const IDLE_MESSAGE = "";
-const SEEN_KEY = "altoque-seen";
+type Task = { url: string; mode: Mode; retry?: number[]; resume?: JobHandle };
+
 const INSTALL_KEY = "altoque-install-hide";
-const PLATFORMS =
-  "TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky";
+const PLATFORMS = "TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky";
 
 async function readClipboardText(): Promise<string> {
   if (!navigator.clipboard?.readText) {
     throw new Error("clipboard unavailable");
   }
   return navigator.clipboard.readText();
-}
-
-function seenUrls(): Set<string> {
-  try {
-    return new Set(JSON.parse(sessionStorage.getItem(SEEN_KEY) || "[]") as string[]);
-  } catch {
-    return new Set();
-  }
-}
-
-function rememberUrls(urls: string[]) {
-  const next = seenUrls();
-  urls.forEach((url) => next.add(url));
-  sessionStorage.setItem(SEEN_KEY, JSON.stringify([...next]));
 }
 
 function installHidden(): boolean {
@@ -83,8 +72,9 @@ function catchDelay(): number {
   return CATCH_MS;
 }
 
-async function triggerDownloadParts(parts: DownloadPart[]): Promise<void> {
+async function triggerDownloadParts(parts: DownloadPart[], signal: AbortSignal): Promise<void> {
   for (const part of parts) {
+    signal.throwIfAborted();
     if (part.blob) {
       triggerBrowserDownload(part.blob, part.filename);
     } else if (part.url) {
@@ -102,20 +92,42 @@ function actionLabel(
 ): string {
   if (phase === "idle") return "Pegar y descargar";
   if (phase === "reading") return "Leyendo el portapapeles…";
-  if (phase === "transferring") return "Guardando…";
+  if (phase === "transferring") return "Iniciando descarga…";
+  if (phase === "partial") return "Descarga parcial";
   if (phase === "success") return "Archivo listo";
   if (phase === "error") return "No pudimos descargar este enlace";
   if (phase === "cancelled") return "Descarga cancelada";
   return labelForJobStatus(jobStatus, percent, progressMessage);
 }
 
-function MediaStack() {
+function MediaStack({ file, count }: { file?: File; count: number }) {
+  const preview = useCallback(
+    (el: HTMLImageElement | HTMLVideoElement | null) => {
+      if (!el || !file) return;
+      const url = URL.createObjectURL(file);
+      el.src = el.tagName === "VIDEO" ? url + "#t=0.1" : url;
+      return () => URL.revokeObjectURL(url);
+    },
+    [file],
+  );
   return (
     <div className="media-stack" aria-hidden="true">
       <div className="print print-left" />
-      <div className="print print-right"><span /></div>
+      <div className="print print-right">
+        <span />
+      </div>
       <div className="print print-reel">
-        <span className="play-mark" />
+        {file?.type.startsWith("image/") ? (
+          <img className="media-preview" ref={preview} alt="" />
+        ) : (
+          <>
+            {file?.type.startsWith("video/") && (
+              <video muted playsInline preload="metadata" className="media-preview" ref={preview} />
+            )}
+            <span className="play-mark" />
+          </>
+        )}
+        {count > 1 && <span className="stack-count">×{count}</span>}
         <span className="film-track" />
       </div>
       <span className="save-mark" />
@@ -136,7 +148,17 @@ export default function App() {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDismissed, setInstallDismissed] = useState(() => installHidden());
   const [installReady, setInstallReady] = useState(false);
-  const [lastFile, setLastFile] = useState<{ blob: Blob; filename: string } | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [transfer, setTransfer] = useState<JobHandle>();
+  const [accepted, setAccepted] = useState(false);
+  const [pending, setPending] = useState(() => pocket());
+  const [receive] = useState(() => /^#recibir=([a-f0-9]{32})\.([\w-]{43})$/.exec(location.hash));
+  const [options, setOptions] = useState(false);
+  const [retry, setRetry] = useState<Task>();
+  const [notice, setNotice] = useState("");
+  const queue = useRef<Task[]>([]);
+  const [waiting, setWaiting] = useState(0);
+  const startedAt = useRef(0);
   const [shareUntil, setShareUntil] = useState(0);
   const [catching, setCatching] = useState(false);
   const [catchPlatform, setCatchPlatform] = useState("Enlace");
@@ -145,14 +167,32 @@ export default function App() {
   const ios = isIosDevice();
 
   const busy = phase === "reading" || phase === "working" || phase === "transferring";
-  const canShareLast = Boolean(lastFile && canShareFiles(lastFile.blob, lastFile.filename));
+  let canShareLast = false;
+  try {
+    canShareLast = !!(
+      files.length &&
+      typeof navigator.share === "function" &&
+      navigator.canShare?.({ files })
+    );
+  } catch {
+    /* File sharing is platform dependent. */
+  }
   const installOpen =
+    !receive &&
+    !options &&
+    !pending &&
     installReady &&
     !installDismissed &&
     !isStandaloneDisplay() &&
     !busy &&
     !catching &&
     Boolean(installEvent || ios);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     if (phase !== "success" && phase !== "error" && phase !== "cancelled") {
@@ -171,10 +211,14 @@ export default function App() {
     if (!shareUntil) {
       return;
     }
-    const timer = window.setTimeout(() => {
-      setLastFile(null);
-      setShareUntil(0);
-    }, Math.max(shareUntil - Date.now(), 0));
+    const timer = window.setTimeout(
+      () => {
+        setFiles([]);
+        setTransfer(undefined);
+        setShareUntil(0);
+      },
+      Math.max(shareUntil - Date.now(), 0),
+    );
     return () => window.clearTimeout(timer);
   }, [shareUntil]);
 
@@ -204,8 +248,14 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [installOpen]);
+  const onShared = useEffectEvent(catchAndDownload);
+  const onExternalText = useEffectEvent(downloadFromText);
 
   useEffect(() => {
+    if (receive) {
+      history.replaceState({}, "", location.pathname);
+      return;
+    }
     if (sharedHandled.current) {
       return;
     }
@@ -214,23 +264,24 @@ export default function App() {
     if (shared) {
       sharedHandled.current = true;
       window.history.replaceState({}, "", window.location.pathname);
-      void catchAndDownload(shared);
+      void onShared(shared);
     }
-  }, []);
+  }, [receive]);
 
   useEffect(() => {
+    if (receive) return;
     function onPaste(event: ClipboardEvent) {
       const text = event.clipboardData?.getData("text") ?? "";
       if (extractUrlsFromText(text).length) {
         event.preventDefault();
-        void downloadFromText(text);
+        void onExternalText(text);
       }
     }
     function onDrop(event: DragEvent) {
       event.preventDefault();
       const text = event.dataTransfer?.getData("text") ?? "";
       if (text) {
-        void downloadFromText(text);
+        void onExternalText(text);
       }
     }
     function onDragOver(event: DragEvent) {
@@ -244,7 +295,7 @@ export default function App() {
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("dragover", onDragOver);
     };
-  }, []);
+  }, [receive]);
 
   function fail(nextMessage: string) {
     setPhase("error");
@@ -268,7 +319,10 @@ export default function App() {
       const bucket = Math.floor(progress.percent / 25);
       if (bucket > lastTick.current && progress.percent < 100) {
         lastTick.current = bucket;
-        vibrateProgress();
+        if (Date.now() - startedAt.current > 4500) {
+          vibrateProgress();
+          startedAt.current = Date.now();
+        }
       }
     }
   }
@@ -285,118 +339,137 @@ export default function App() {
     await downloadFromText(raw);
   }
 
-  async function downloadFromText(raw: string) {
-    if (inFlight.current) {
-      return;
-    }
-
+  async function downloadFromText(raw: string, mode: Mode = "auto") {
     const urls = extractUrlsFromText(raw);
     if (!urls.length) {
-      fail("No hay un enlace https en el portapapeles.");
+      if (inFlight.current) setNotice("Copia un enlace https para añadirlo.");
+      else fail("No hay un enlace https en el portapapeles.");
       return;
     }
-
-    const fresh = urls.filter((url) => !seenUrls().has(url));
-    const target = fresh.length ? fresh : urls;
-    if (!fresh.length) {
-      setMessage("Ese enlace ya se descargó en esta sesión. Bajando otra vez…");
+    let note = "";
+    for (const url of urls) {
+      if (queue.current.length >= 5) {
+        note = "La cola admite cinco enlaces en espera.";
+        break;
+      }
+      if (duplicate(url, mode)) note = "Ya pediste este enlace hace poco. Se repetirá la descarga.";
+      queue.current.push({ url, mode });
     }
+    setNotice(note);
+    setWaiting(queue.current.length);
+    if (!inFlight.current) await drain();
+  }
 
+  async function drain() {
+    if (inFlight.current) return;
+    const task = queue.current.shift();
+    setWaiting(queue.current.length);
+    if (!task) return;
     inFlight.current = true;
-    lastTick.current = 0;
+    const { url, mode, resume } = task;
+    let current = resume;
     const controller = new AbortController();
     abortRef.current = controller;
+    lastTick.current = 0;
+    startedAt.current = Date.now();
+    setRetry(undefined);
+    setPending(null);
+    setTransfer(undefined);
+    setFiles([]);
+    setShareUntil(0);
+    setAccepted(false);
     setPhase("working");
-    setJobStatus(urls.length > 1 ? "QUEUED" : "ANALYZING");
-    setMessage(urls.length > 1 ? `Preparando ${urls.length} enlaces…` : "Detectando publicación…");
+    setJobStatus("ANALYZING");
+    setProgressMessage(undefined);
+    setMessage(resume ? "Retomando descarga…" : "Detectando publicación…");
     setPercent(null);
-
+    let pause = false;
     try {
-      const file = await requestDownloadMany(target, applyProgress, controller.signal);
+      const file = await requestDownloadMany([url], applyProgress, controller.signal, {
+        mode,
+        retry: task.retry,
+        resume,
+        handoff: !mobile,
+        started: (job) => {
+          current = job;
+          setAccepted(!!pocket(job));
+          setPending(null);
+        },
+      });
       setPhase("transferring");
-      setJobStatus("READY");
       setPercent(100);
-      setMessage("Guardando…");
-
-      if (file.parts && file.parts.length > 0) {
-        await triggerDownloadParts(file.parts);
-        setLastFile(null);
-        rememberUrls(target);
-        setPhase("success");
-        setPercent(100);
-        setMessage(
-          file.partial
-            ? partialRecoveryMessage(file.filesRecovered, file.filesTotal)
-            : file.savedViaBrowser
-              ? `Descarga iniciada: ${file.parts.length} archivos. Revisa las descargas del navegador.`
-              : formatSuccessMessage({
-                  platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
-                  filename: `${file.parts.length} archivos`,
-                  size: file.size,
-                }),
+      const parts = file.parts ?? [file];
+      if (file.parts) await triggerDownloadParts(file.parts, controller.signal);
+      else if (file.blob) triggerBrowserDownload(file.blob, file.filename);
+      if (parts.every((part) => part.blob)) {
+        setFiles(
+          parts.map(
+            (part) => new File([part.blob!], part.filename, { type: part.blob!.type || part.type }),
+          ),
         );
-        vibrateSuccess();
-        return;
       }
-      if (file.blob && !file.savedViaBrowser) {
-        triggerBrowserDownload(file.blob, file.filename);
-        setLastFile({ blob: file.blob, filename: file.filename });
-        setShareUntil(Date.now() + SHARE_MS);
+      if (!file.parts && !mobile) setTransfer(current);
+      setShareUntil(Date.now() + SHARE_MS);
+      if (file.partial) {
+        pause = true;
+        setPhase("partial");
+        setMessage(partialRecoveryMessage(file.filesRecovered, file.filesTotal));
+        if (url && file.missing?.length) setRetry({ url, mode: "auto", retry: file.missing });
+        vibratePartial();
       } else {
-        setLastFile(null);
-      }
-      rememberUrls(target);
-      setPhase("success");
-      setPercent(100);
-      setMessage(
-        file.partial
-          ? partialRecoveryMessage(file.filesRecovered, file.filesTotal)
-          : file.savedViaBrowser
+        if (url) remember(url, mode);
+        setPhase("success");
+        setMessage(
+          file.savedViaBrowser
             ? "Descarga iniciada. Revisa las descargas del navegador."
             : formatSuccessMessage({
-                platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
+                platform: url ? detectPlatform(url) : "Al Toque",
                 filename: file.filename,
                 size: file.size,
               }),
-      );
-      vibrateSuccess();
-    } catch (error) {
-      const nextMessage = humanizeMessage(
-        error instanceof Error ? error.message : "No pudimos descargar este enlace.",
-      );
-      if (nextMessage === "Descarga cancelada" || nextMessage === "Descarga cancelada." || controller.signal.aborted) {
-        setPhase("cancelled");
-        setJobStatus("CANCELLED");
-        setPercent(null);
-        setMessage("Descarga cancelada");
-        vibrateCancel();
-        return;
+        );
+        vibrateSuccess();
       }
-      fail(nextMessage);
+    } catch (error) {
+      pause = true;
+      setPercent(null);
+      if (controller.signal.aborted) {
+        setPhase("cancelled");
+        setMessage("Descarga cancelada");
+      } else {
+        const reason = error instanceof Error ? error.message : "No se pudo descargar.";
+        if (current && (error instanceof TypeError || reason.includes("seguimiento"))) {
+          setPending(current);
+          current = undefined;
+        } else if (url) setRetry(task);
+        fail(humanizeMessage(reason));
+      }
     } finally {
+      if (current && pocket()?.id === current.id) pocket(null);
       inFlight.current = false;
       abortRef.current = null;
+      if (!pause && queue.current.length) void drain();
     }
   }
 
-  async function handlePasteAndDownload() {
+  async function handlePasteAndDownload(mode: Mode = "auto") {
     vibrateTap();
-
-    if (busy) {
-      return;
+    if (!inFlight.current) {
+      setPhase("reading");
+      setMessage("Leyendo el portapapeles…");
+      setPercent(null);
     }
-
-    setPhase("reading");
-    setJobStatus(undefined);
-    setMessage("Leyendo el portapapeles…");
-    setPercent(null);
-
     try {
-      const text = await readClipboardText();
-      await downloadFromText(text);
+      await downloadFromText(await readClipboardText(), mode);
     } catch {
-      fail(clipboardFailureMessage(mobile));
+      if (inFlight.current) setNotice(clipboardFailureMessage(mobile));
+      else fail(clipboardFailureMessage(mobile));
     }
+  }
+
+  function runFirst(task: Task) {
+    queue.current.unshift(task);
+    void drain();
   }
 
   function handleCancel() {
@@ -413,19 +486,40 @@ export default function App() {
   }
 
   async function handleShareFile() {
-    if (!lastFile) {
-      return;
-    }
     try {
-      await shareDownloadedFile(lastFile.blob, lastFile.filename);
-    } catch {
-      // Sharing is optional and can be cancelled by the user.
+      await navigator.share({ files, title: files[0].name });
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError"))
+        setNotice("No se pudieron compartir los archivos.");
     }
   }
 
+  if (receive)
+    return (
+      <main className="app-shell">
+        <div className="app-column">
+          <header className="app-header">
+            <BrandMark />
+          </header>
+          <section className="app-main">
+            <MediaStack count={1} />
+            <Receiver id={receive[1]} secret={receive[2]} />
+          </section>
+        </div>
+      </main>
+    );
+
   const label = actionLabel(phase, jobStatus, percent, progressMessage);
   const statusTone =
-    phase === "error" ? "error" : phase === "success" ? "success" : message ? "default" : "muted";
+    phase === "partial"
+      ? "partial"
+      : phase === "error"
+        ? "error"
+        : phase === "success"
+          ? "success"
+          : message
+            ? "default"
+            : "muted";
 
   return (
     <main className="app-shell" data-phase={phase} data-catching={catching ? "true" : "false"}>
@@ -435,14 +529,31 @@ export default function App() {
         </header>
 
         <section className="app-main" aria-labelledby="app-title">
-          <MediaStack />
+          <MediaStack file={files[0]} count={busy ? waiting + 1 : files.length} />
           <h1 id="app-title" className="app-title">
             Guarda lo que te gusta.
           </h1>
-          <p className="app-hint">{idleHint(mobile)}</p>
+          <p className="app-hint">
+            {busy && accepted && phase === "working" && mobile
+              ? "Puedes volver a tu otra app y retomar la descarga aquí."
+              : idleHint(mobile)}
+          </p>
           {catching ? <ShareCatch platform={catchPlatform} /> : null}
 
+          {options && (
+            <Options
+              choose={(mode) => {
+                setOptions(false);
+                void handlePasteAndDownload(mode);
+              }}
+              close={() => setOptions(false)}
+            />
+          )}
           <ActionControl
+            onOptions={() => {
+              vibrateTap();
+              setOptions(true);
+            }}
             phase={phase}
             label={label}
             percent={percent}
@@ -455,17 +566,59 @@ export default function App() {
           <div className="feedback-area">
             <div className="secondary-actions">
               {busy && phase !== "reading" ? (
-                <button type="button" className="text-btn" onClick={handleCancel}>
-                  Cancelar
-                </button>
+                <>
+                  <button className="text-btn" onClick={() => void handlePasteAndDownload()}>
+                    Añadir enlace
+                  </button>
+                  <button type="button" className="text-btn" onClick={handleCancel}>
+                    Cancelar
+                  </button>
+                </>
               ) : null}
-              {canShareLast && lastFile ? (
+              {!busy && pending && (
+                <button
+                  className="text-btn"
+                  onClick={() => runFirst({ url: "", mode: "auto", resume: pending })}
+                >
+                  Retomar descarga
+                </button>
+              )}
+              {!busy && retry && (
+                <button className="text-btn" onClick={() => runFirst(retry)}>
+                  {retry.retry ? "Recuperar faltantes" : "Reintentar"}
+                </button>
+              )}
+              {waiting > 0 && (
+                <>
+                  {!busy && (
+                    <button className="text-btn" onClick={() => void drain()}>
+                      Continuar cola
+                    </button>
+                  )}
+                  <button
+                    className="text-btn"
+                    onClick={() => {
+                      queue.current = [];
+                      setWaiting(0);
+                    }}
+                  >
+                    Vaciar cola ({waiting})
+                  </button>
+                </>
+              )}
+              {!busy && transfer && !mobile && <Transfer key={transfer.id} job={transfer} />}
+              {canShareLast ? (
                 <button type="button" className="text-btn" onClick={handleShareFile}>
-                  Compartir archivo
+                  {files.length > 1 ? "Compartir archivos" : "Compartir archivo"}
                 </button>
               ) : null}
             </div>
 
+            {notice && (
+              <p className="app-status" aria-live="polite">
+                {notice}
+              </p>
+            )}
             <p
               className={`app-status${message && message === label ? " sr-only" : ""}`}
               data-tone={statusTone}
@@ -486,7 +639,14 @@ export default function App() {
               Redes soportadas <span className="chevron" aria-hidden="true" />
             </button>
             <div id="platform-list">
-              {showPlatforms ? <p className="app-platforms">{PLATFORMS}.</p> : null}
+              {showPlatforms && (
+                <>
+                  <p className="app-platforms">{PLATFORMS}.</p>
+                  <button className="text-btn" disabled={busy} onClick={() => setOptions(true)}>
+                    Opciones de descarga
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </section>

@@ -86,6 +86,8 @@ class DownloadResult:
     files_recovered: int | None = None
     files_total: int | None = None
 
+    missing: list[int] = field(default_factory=list)
+
     def artifacts(self) -> list[DownloadArtifact]:
         if self.files:
             return self.files
@@ -105,6 +107,7 @@ def download_media(
     max_bytes: int,
     progress: ProgressFn | None = None,
     cancel_event: threading.Event | None = None,
+    mode: str = "auto",
 ) -> DownloadResult:
     dest.mkdir(parents=True, exist_ok=True)
     if cancel_event and cancel_event.is_set():
@@ -150,6 +153,13 @@ def download_media(
         "progress_hooks": [hook],
     }
 
+    if mode == "compact":
+        opts["format"] = "bv[height<=720]+ba/b[height<=720]"
+    elif mode == "audio":
+        opts["format"] = "ba/b[acodec!=none]"
+        opts.pop("merge_output_format")
+        opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}]
+
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
@@ -158,7 +168,7 @@ def download_media(
     except Exception as exc:
         from app.image_fallback import download_public_images, looks_like_image_post
 
-        if looks_like_image_post(exc):
+        if mode == "auto" and looks_like_image_post(exc):
             try:
                 report("Buscando imagenes publicas...", 20)
                 return download_public_images(url, dest, max_bytes, cancel_event=cancel_event)

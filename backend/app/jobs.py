@@ -37,6 +37,9 @@ class Job:
     percent: int | None = 0
     error_code: str | None = None
     result: DownloadResult | None = None
+    handoff: bool = False
+    transfer_key: str | None = None
+    transfer_until: float = 0
     served_files: set[int] = field(default_factory=set)
     work_dir: Path | None = None
     platform: str | None = None
@@ -78,6 +81,8 @@ class Job:
             payload["filename"] = self.result.filename
             payload["mediaType"] = self.result.media_type
             payload["size"] = sum(sizes)
+            if self.result.missing:
+                payload["missing"] = self.result.missing
             payload["partial"] = bool(self.result.partial)
             if (
                 self.result.files_recovered is not None
