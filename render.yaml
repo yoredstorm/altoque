@@ -10,7 +10,21 @@ services:
         sync: false
       - key: MAX_BYTES
         value: "157286400"
+      - key: MAX_JOB_BYTES
+        value: "157286400"
+      - key: MAX_ZIP_BYTES
+        value: "157286400"
       - key: DOWNLOAD_TIMEOUT_SECONDS
         value: "90"
+      - key: JOB_TIMEOUT_SECONDS
+        value: "180"
       - key: RATE_LIMIT
         value: 8/minute
+      - key: MAX_CONCURRENT_JOBS
+        value: "2"
+      - key: MAX_JOBS_PER_CLIENT
+        value: "1"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: METRICS_TOKEN
+        sync: false

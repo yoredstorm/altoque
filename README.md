@@ -1,10 +1,12 @@
 # Al Toque
 
-Descargador web de un solo boton para videos e imagenes publicas de TikTok, Instagram, Facebook, X y Threads.
+Descargador web de un solo boton para videos e imagenes publicas autorizadas de TikTok, Instagram, Facebook, X, Threads, YouTube Shorts, Pinterest, Reddit, Vimeo y Bluesky.
+
+La complejidad vive en el motor. La interfaz sigue siendo una sola pantalla: **Un toque. El reel queda tuyo.**
 
 ## Stack
 
-- Frontend: React 19, Vite, TypeScript, Tailwind CSS
+- Frontend: React 19, Vite, TypeScript, Tailwind CSS, Three.js, PWA
 - Backend: Python 3.12+, FastAPI, yt-dlp, ffmpeg
 - Deploy: Docker Compose + nginx, o frontend en Vercel y API en Render
 
@@ -12,8 +14,8 @@ Descargador web de un solo boton para videos e imagenes publicas de TikTok, Inst
 
 - Node.js 22+
 - Python 3.12+
-- ffmpeg en el PATH
-- Docker (opcional, para el sitio publico)
+- ffmpeg y ffprobe en el PATH
+- Docker (opcional)
 
 ## Correr en local
 
@@ -31,7 +33,9 @@ npm install
 npm run dev
 ```
 
-Abre `http://localhost:5173`. Copia un enlace publico, toca **Pegar y descargar**.
+Abre `http://localhost:5173`. Copia un enlace publico y toca **Pegar y descargar**. Durante la descarga, el mismo boton cancela.
+
+Si el navegador no deja leer el portapapeles, copia el enlace y pegalo con Ctrl+V. No hay campo de texto permanente.
 
 ## Tests
 
@@ -39,7 +43,11 @@ Abre `http://localhost:5173`. Copia un enlace publico, toca **Pegar y descargar*
 .\.venv\Scripts\python.exe -m pytest backend
 cd frontend
 npm test
+npm run lint
+npm run build
 ```
+
+Las pruebas automaticas usan fixtures y downloaders simulados. No certifican por si solas una red social real.
 
 ## Docker
 
@@ -47,7 +55,7 @@ npm test
 docker compose up --build
 ```
 
-El sitio queda en `http://localhost:8088`. Pon HTTPS delante con tu proxy o VPS.
+El sitio queda en `http://localhost:8088`. Detras de nginx o Render, activa `TRUST_PROXY=true`.
 
 ## Vercel + Render
 
@@ -57,11 +65,32 @@ El sitio queda en `http://localhost:8088`. Pon HTTPS delante con tu proxy o VPS.
 
 En local deja `VITE_API_URL` vacio para que Vite y nginx sigan usando `/api`.
 
+## Motor de trabajos
+
+Cada descarga crea un trabajo con token, idempotencia y estados `QUEUED`, `ANALYZING`, `DOWNLOADING`, `PROCESSING`, `PACKAGING`, `READY`, `FAILED`, `CANCELLED` y `EXPIRED`.
+
+El frontend sigue el progreso por SSE, se reconecta al mismo trabajo y solo usa `/api/download` si no pudo crear el trabajo.
+
+Esta version esta pensada para **una sola instancia**. Los trabajos viven en memoria. Varias instancias necesitarian un almacen compartido; no se agrego Redis porque no hace falta para el despliegue actual.
+
 ## Limites
 
-- Solo enlaces `https` de las redes soportadas
+- Solo enlaces `https` de publicaciones concretas en las redes soportadas
 - Solo contenido publico
-- Tope de 150 MB y rate limit por IP
-- Los archivos temporales se borran al terminar cada descarga
-- En algunos Windows, TikTok puede fallar por TLS local; Docker suele resolverlo
-- Los carruseles de fotos de Instagram bajan la imagen principal si la red no expone el resto sin login
+- YouTube limitado a Shorts
+- Tope configurable de 150 MB, duracion, cola y concurrencia
+- Los archivos temporales se limpian al expirar el trabajo o al reiniciar
+- No se evaden DRM, logins, contenidos privados ni restricciones de las plataformas
+
+## Observabilidad
+
+`GET /api/metrics` responde solo si `METRICS_TOKEN` esta definido y se envia `X-Metrics-Token`.
+
+Para revisar extractores con enlaces propios o autorizados:
+
+```powershell
+$env:ALTOQUE_SAMPLE_URLS="https://..."
+.\.venv\Scripts\python.exe backend\scripts\check_extractors.py
+```
+
+Ver `docs/PRODUCTION.md` para la matriz de certificacion, riesgos residuales y mantenimiento.

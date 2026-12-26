@@ -6,6 +6,10 @@ services:
       MAX_BYTES: "157286400"
       DOWNLOAD_TIMEOUT_SECONDS: "90"
       RATE_LIMIT: 8/minute
+      TRUST_PROXY: "true"
+      MAX_CONCURRENT_JOBS: "2"
+      MAX_JOBS_PER_CLIENT: "1"
+      JOB_TTL_SECONDS: "600"
     expose:
       - "8000"
     restart: unless-stopped
