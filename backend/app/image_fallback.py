@@ -34,6 +34,58 @@ def looks_like_image_post(error: Exception) -> bool:
     )
 
 
+def extract_instagram_images(page: str, url: str) -> list[str]:
+    code_match = re.search(r"/(?:p|reel|tv)/([\w-]+)", url)
+    code = code_match.group(1) if code_match else None
+    images: list[str] = []
+    normalized = html.unescape(page.replace("\\/", "/"))
+    for block in re.findall(r"<script[^>]*>(.*?)</script>", normalized, re.DOTALL):
+        if code and code not in block:
+            continue
+        try:
+            data = json.loads(block)
+        except json.JSONDecodeError:
+            continue
+        _collect_instagram_images(data, code, images)
+    unique: list[str] = []
+    seen: set[str] = set()
+    for image in images:
+        path = urlparse(image).path
+        if path in seen:
+            continue
+        seen.add(path)
+        unique.append(image)
+    return unique
+
+
+def _collect_instagram_images(obj, code: str | None, out: list[str]) -> None:
+    if isinstance(obj, dict):
+        node_code = obj.get("code") or obj.get("shortcode")
+        if not code or node_code == code or "carousel_media" in obj or "edge_sidecar_to_children" in obj:
+            if node_code in (None, code) or "carousel_media" in obj:
+                _images_from_media(obj, out)
+                carousel = obj.get("carousel_media")
+                if isinstance(carousel, list):
+                    for item in carousel:
+                        if isinstance(item, dict):
+                            _images_from_media(item, out)
+                sidecar = ((obj.get("edge_sidecar_to_children") or {}).get("edges")) or []
+                for edge in sidecar:
+                    node = edge.get("node") if isinstance(edge, dict) else None
+                    if isinstance(node, dict):
+                        display = node.get("display_url")
+                        if display:
+                            out.append(display)
+                display = obj.get("display_url")
+                if display and (not code or node_code == code):
+                    out.append(display)
+        for value in obj.values():
+            _collect_instagram_images(value, code, out)
+    elif isinstance(obj, list):
+        for value in obj:
+            _collect_instagram_images(value, code, out)
+
+
 def extract_og_image(page: str) -> list[str]:
     normalized = html.unescape(page.replace("\\/", "/"))
     match = re.search(
@@ -98,7 +150,7 @@ def download_public_images(url: str, dest: Path, max_bytes: int):
     if "threads." in host:
         image_urls = _threads_json_images(page, url) or extract_og_image(page)
     elif "instagram." in host:
-        image_urls = extract_og_image(page)
+        image_urls = extract_instagram_images(page, url) or extract_og_image(page)
     else:
         image_urls = extract_image_urls(page)
 

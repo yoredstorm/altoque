@@ -28,6 +28,11 @@ def test_strips_trailing_punctuation_from_extracted_url():
         "https://twitter.com/user/status/1234567890",
         "https://www.threads.net/@user/post/AbCdEf",
         "https://www.threads.com/@user/post/AbCdEf",
+        "https://www.youtube.com/shorts/abcdefghijk",
+        "https://www.pinterest.com/pin/123456789/",
+        "https://www.reddit.com/r/pics/comments/abc123/title/",
+        "https://vimeo.com/123456789",
+        "https://bsky.app/profile/user.bsky.social/post/abc123",
     ],
 )
 def test_accepts_supported_platform_hosts(url: str):
@@ -62,6 +67,22 @@ def test_rejects_empty_clipboard_text():
     with pytest.raises(UrlGuardError) as exc:
         extract_and_validate_url("   ")
     assert exc.value.code == "INVALID_URL"
+
+
+def test_rejects_long_youtube_videos():
+    with pytest.raises(UrlGuardError) as exc:
+        extract_and_validate_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert exc.value.code == "UNSUPPORTED_HOST"
+
+
+def test_extracts_multiple_supported_urls():
+    from app.url_guard import extract_and_validate_urls
+
+    text = "uno https://vm.tiktok.com/ZMabcdef/ dos https://www.instagram.com/reel/AbCdEf123/"
+    assert extract_and_validate_urls(text) == [
+        "https://vm.tiktok.com/ZMabcdef/",
+        "https://www.instagram.com/reel/AbCdEf123/",
+    ]
 
 
 def test_rejects_text_without_url():

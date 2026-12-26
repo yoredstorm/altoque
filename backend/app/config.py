@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     download_timeout_seconds: int = 90
     rate_limit: str = "8/minute"
     download_root: str = ""
+    max_concurrent_jobs: int = 2
 
     @property
     def cors_origin_list(self) -> list[str]:

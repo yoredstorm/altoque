@@ -31,13 +31,21 @@ describe("App", () => {
     });
 
     const blob = new Blob(["video"], { type: "video/mp4" });
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      headers: new Headers({
-        "content-disposition": 'attachment; filename="clip.mp4"',
-        "content-type": "video/mp4",
-      }),
-      blob: async () => blob,
+    const fetchMock = vi.fn().mockImplementation(async (input: string) => {
+      if (String(input).includes("/api/jobs") && !String(input).includes("/file") && !String(input).includes("/events")) {
+        return {
+          ok: false,
+          json: async () => ({ message: "fallback" }),
+        };
+      }
+      return {
+        ok: true,
+        headers: new Headers({
+          "content-disposition": 'attachment; filename="clip.mp4"',
+          "content-type": "video/mp4",
+        }),
+        blob: async () => blob,
+      };
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -74,13 +82,18 @@ describe("App", () => {
     const blob = new Blob(["video-bytes"], { type: "video/mp4" });
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        headers: new Headers({
-          "content-disposition": 'attachment; filename="reel.mp4"',
-          "content-type": "video/mp4",
-        }),
-        blob: async () => blob,
+      vi.fn().mockImplementation(async (input: string) => {
+        if (String(input).includes("/api/jobs") && !String(input).includes("/file")) {
+          return { ok: false, json: async () => ({ message: "fallback" }) };
+        }
+        return {
+          ok: true,
+          headers: new Headers({
+            "content-disposition": 'attachment; filename="reel.mp4"',
+            "content-type": "video/mp4",
+          }),
+          blob: async () => blob,
+        };
       }),
     );
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:reel");

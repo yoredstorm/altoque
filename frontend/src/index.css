@@ -25,8 +25,18 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.pulse-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .paste-btn {
   box-shadow: 0 0 0 10px rgba(255, 61, 110, 0.16);
+  transition:
+    transform 150ms ease-out,
+    background-color 220ms ease,
+    box-shadow 220ms ease;
 }
 
 .paste-btn[data-status="idle"] {
@@ -65,5 +75,9 @@ body {
   .paste-btn,
   button {
     transition: none;
+  }
+
+  .pulse-scene {
+    opacity: 0.45;
   }
 }

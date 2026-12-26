@@ -105,6 +105,30 @@ def test_cors_exposes_content_disposition(tmp_path: Path):
     assert "content-disposition" in exposed.lower()
 
 
+def test_job_reports_progress_and_serves_file(tmp_path: Path):
+    def fake_downloader(url: str, dest: Path) -> DownloadResult:
+        target = dest / "clip.mp4"
+        target.write_bytes(b"job-bytes")
+        return DownloadResult(path=target, filename="clip.mp4", media_type="video/mp4")
+
+    client = _client(tmp_path, downloader=fake_downloader)
+    created = client.post(
+        "/api/jobs",
+        json={"url": "https://www.tiktok.com/@scout/video/7212345678901234567"},
+    )
+    assert created.status_code == 200
+    job_id = created.json()["id"]
+    token = created.json()["token"]
+
+    with client.stream("GET", f"/api/jobs/{job_id}/events") as events:
+        body = "".join(events.iter_text())
+    assert "done" in body
+
+    file_response = client.get(f"/api/jobs/{job_id}/file", params={"token": token})
+    assert file_response.status_code == 200
+    assert file_response.content == b"job-bytes"
+
+
 def test_download_maps_private_content_error(tmp_path: Path):
     from app.downloader import DownloadError
 
