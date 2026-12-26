@@ -17,7 +17,9 @@ export function filenameFromDisposition(header: string | null): string {
   return match?.[1] ?? "al-toque-media";
 }
 
-export async function requestDownload(url: string): Promise<{ blob: Blob; filename: string }> {
+export async function requestDownload(
+  url: string,
+): Promise<{ blob: Blob; filename: string; size: number; type: string }> {
   const response = await fetch("/api/download", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -41,6 +43,8 @@ export async function requestDownload(url: string): Promise<{ blob: Blob; filena
   return {
     blob,
     filename: filenameFromDisposition(response.headers.get("content-disposition")),
+    size: blob.size,
+    type: blob.type || response.headers.get("content-type") || "application/octet-stream",
   };
 }
 

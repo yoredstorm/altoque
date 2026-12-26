@@ -26,7 +26,23 @@ body {
 }
 
 .paste-btn {
+  box-shadow: 0 0 0 10px rgba(255, 61, 110, 0.16);
+}
+
+.paste-btn[data-status="idle"] {
   animation: pulse-ring 2.4s ease-out infinite;
+}
+
+.paste-btn[data-status="success"] {
+  box-shadow: 0 0 0 10px rgba(61, 255, 176, 0.18);
+}
+
+.paste-btn[data-status="error"] {
+  box-shadow: 0 0 0 10px rgba(255, 176, 32, 0.18);
+}
+
+.paste-btn[data-status="working"] {
+  box-shadow: 0 0 0 10px rgba(255, 61, 110, 0.16);
 }
 
 @keyframes pulse-ring {
