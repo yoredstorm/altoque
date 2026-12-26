@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 const PulseScene = lazy(() => import("./components/PulseScene"));
 import {
@@ -13,7 +13,7 @@ import { vibrateError, vibrateSuccess } from "./lib/haptics";
 type Status = "idle" | "working" | "success" | "error";
 
 const RESET_MS = 2200;
-const IDLE_MESSAGE = "Copia el enlace y toca el boton.";
+const IDLE_MESSAGE = "";
 const SEEN_KEY = "altoque-seen";
 
 async function readClipboardText(): Promise<string> {
@@ -38,6 +38,7 @@ function rememberUrls(urls: string[]) {
 }
 
 export default function App() {
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState(IDLE_MESSAGE);
   const [percent, setPercent] = useState<number | null>(null);
@@ -195,29 +196,33 @@ export default function App() {
         : "Pegar y descargar";
 
   return (
-    <main className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-void px-6 py-10 text-ink">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,61,110,0.16),transparent_42%)]" />
+    <main className="stage relative min-h-dvh overflow-hidden bg-void text-ink">
       <Suspense fallback={null}>
-        <PulseScene status={status} />
+        <PulseScene status={status} anchorRef={buttonRef} />
       </Suspense>
+      <div className="stage-scrim-top pointer-events-none absolute inset-x-0 top-0 z-[1]" />
+      <div className="stage-scrim-bottom pointer-events-none absolute inset-x-0 bottom-0 z-[1]" />
 
-      <header className="relative z-10 mb-12 text-center">
+      <header className="stage-header absolute inset-x-0 z-10 px-6 text-center">
         <img
           src="/logo.png"
           alt="Al Toque"
-          className="mx-auto h-auto w-[min(86vw,22rem)] sm:w-[26rem]"
+          className="stage-logo mx-auto h-auto w-[min(78vw,18.5rem)] sm:w-[22rem]"
         />
-        <p className="mt-3 text-base text-mute">Un toque. El reel queda tuyo.</p>
+        <p className="stage-tagline mt-3 text-base font-medium sm:text-lg">
+          Un toque. El reel queda tuyo.
+        </p>
       </header>
 
       <button
+        ref={buttonRef}
         type="button"
         onClick={handlePasteAndDownload}
         disabled={busy}
         aria-busy={busy}
         aria-label={status === "working" ? "Bajando" : buttonLabel}
         data-status={status}
-        className={`paste-btn relative z-10 grid h-44 w-44 place-items-center rounded-full text-center font-display text-xl leading-tight text-void transition-transform duration-150 ease-out hover:scale-[1.03] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-void disabled:cursor-wait sm:h-52 sm:w-52 sm:text-2xl ${
+        className={`paste-btn stage-cta absolute z-10 grid h-52 w-52 place-items-center rounded-full text-center font-display text-2xl leading-tight text-void transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-void disabled:cursor-wait sm:h-60 sm:w-60 sm:text-[1.7rem] ${
           status === "success"
             ? "bg-ok"
             : status === "error"
@@ -244,27 +249,33 @@ export default function App() {
         )}
       </button>
 
-      <p
-        className={`relative z-10 mt-8 min-h-6 max-w-sm text-center text-sm ${
-          status === "error" ? "text-warn" : status === "success" ? "text-ok" : "text-mute"
-        }`}
-        role="status"
-      >
-        {message}
-      </p>
-
-      {status === "success" && lastFile ? (
-        <button
-          type="button"
-          onClick={handleShareFile}
-          className="relative z-10 mt-3 text-sm text-mute underline decoration-mute/50 underline-offset-2"
+      <div className="stage-feedback absolute left-1/2 z-10 w-[min(92vw,24rem)] -translate-x-1/2">
+        <p
+          className={`text-center text-base font-medium leading-6 ${
+            message
+              ? `status-chip ${
+                  status === "error" ? "text-warn" : status === "success" ? "text-ok" : "text-ink"
+                }`
+              : "sr-only"
+          }`}
+          role="status"
         >
-          Compartir archivo
-        </button>
-      ) : null}
+          {message}
+        </p>
 
-      <footer className="relative z-10 mt-auto max-w-md pt-12 text-center text-xs leading-5 text-mute">
-        Contenido publico de TikTok, Instagram, Facebook, X, Threads, Shorts, Pinterest,
+        {status === "success" && lastFile ? (
+          <button
+            type="button"
+            onClick={handleShareFile}
+            className="mx-auto mt-3 block text-sm font-medium text-ink underline decoration-ink/50 underline-offset-4"
+          >
+            Compartir archivo
+          </button>
+        ) : null}
+      </div>
+
+      <footer className="stage-footer absolute inset-x-0 z-10 px-6 text-center text-sm leading-6">
+        Contenido público de TikTok, Instagram, Facebook, X, Threads, Shorts, Pinterest,
         Reddit, Vimeo y Bluesky. Descarga lo que tengas derecho a guardar.
         {installEvent ? (
           <>
@@ -272,7 +283,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleInstall}
-              className="underline decoration-mute/50 underline-offset-2"
+              className="font-medium underline decoration-ink/60 underline-offset-4"
             >
               Agregar a inicio
             </button>
