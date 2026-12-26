@@ -58,10 +58,11 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const mobile = window.innerWidth < 640;
+    const lowEnd = mobile || (navigator.hardwareConcurrency || 8) <= 4;
     const armCount = 3;
     const galaxyCount = reduced ? 70 : mobile ? 220 : 520;
-    const starCount = reduced ? 180 : mobile ? 420 : 780;
-    const dustCount = reduced ? 80 : mobile ? 220 : 360;
+    const starCount = reduced ? 120 : lowEnd ? 260 : 780;
+    const dustCount = reduced ? 50 : lowEnd ? 140 : 360;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 80);
@@ -72,7 +73,7 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
       alpha: true,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, lowEnd ? 1.25 : 2));
     renderer.setClearColor(0x000000, 0);
     host.appendChild(renderer.domElement);
 
@@ -278,11 +279,26 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
     window.addEventListener("resize", resize);
 
     let frame = 0;
+    let visible = document.visibilityState === "visible";
+    let contextLost = false;
     const clock = new THREE.Clock();
     const lookTarget = new THREE.Vector3();
 
+    const onVisibility = () => {
+      visible = document.visibilityState === "visible";
+    };
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    renderer.domElement.addEventListener("webglcontextlost", onContextLost);
+
     const tick = () => {
       frame = window.requestAnimationFrame(tick);
+      if (!visible || contextLost) {
+        return;
+      }
       const elapsed = clock.getElapsedTime();
       const current = statusRef.current;
       const color = COLORS[current];
@@ -335,6 +351,8 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
       observer.disconnect();
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("visibilitychange", onVisibility);
+      renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
       galaxyGeometry.dispose();
       galaxyMaterial.dispose();
       starGeometry.dispose();
@@ -355,6 +373,10 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
       renderer.domElement.remove();
     };
   }, [anchorRef]);
+
+  if (typeof window !== "undefined" && !webglAvailable()) {
+    return <div className="pulse-fallback pointer-events-none absolute inset-0" aria-hidden="true" />;
+  }
 
   return <div ref={hostRef} className="pulse-scene pointer-events-none absolute inset-0" aria-hidden="true" />;
 }

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 const PulseScene = lazy(() => import("./components/PulseScene"));
 import {
+  canShareFiles,
   requestDownloadMany,
   shareDownloadedFile,
   triggerBrowserDownload,
@@ -13,6 +14,7 @@ import { vibrateError, vibrateSuccess } from "./lib/haptics";
 type Status = "idle" | "working" | "success" | "error";
 
 const RESET_MS = 2200;
+const SHARE_MS = 12000;
 const IDLE_MESSAGE = "";
 const SEEN_KEY = "altoque-seen";
 
@@ -39,13 +41,18 @@ function rememberUrls(urls: string[]) {
 
 export default function App() {
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const inFlight = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const sharedHandled = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState(IDLE_MESSAGE);
   const [percent, setPercent] = useState<number | null>(null);
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [lastFile, setLastFile] = useState<{ blob: Blob; filename: string } | null>(null);
+  const [shareUntil, setShareUntil] = useState(0);
 
   const busy = status === "working";
+  const canShareLast = Boolean(lastFile && canShareFiles(lastFile.blob, lastFile.filename));
 
   useEffect(() => {
     if (status !== "success" && status !== "error") {
@@ -60,6 +67,17 @@ export default function App() {
   }, [status]);
 
   useEffect(() => {
+    if (!shareUntil) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setLastFile(null);
+      setShareUntil(0);
+    }, Math.max(shareUntil - Date.now(), 0));
+    return () => window.clearTimeout(timer);
+  }, [shareUntil]);
+
+  useEffect(() => {
     function onInstallPrompt(event: Event) {
       event.preventDefault();
       setInstallEvent(event as BeforeInstallPromptEvent);
@@ -69,9 +87,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (sharedHandled.current) {
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const shared = params.get("url") || params.get("text") || params.get("title");
     if (shared) {
+      sharedHandled.current = true;
+      window.history.replaceState({}, "", window.location.pathname);
       void downloadFromText(shared);
     }
   }, []);
@@ -112,6 +135,10 @@ export default function App() {
   }
 
   async function downloadFromText(raw: string) {
+    if (inFlight.current) {
+      return;
+    }
+
     const urls = extractUrlsFromText(raw);
     if (!urls.length) {
       fail("No hay un enlace https en el portapapeles.");
@@ -124,35 +151,53 @@ export default function App() {
       setMessage("Ese enlace ya se descargo en esta sesion. Bajando otra vez...");
     }
 
+    inFlight.current = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setStatus("working");
     setMessage(urls.length > 1 ? `Preparando ${urls.length} enlaces...` : "Descargando...");
-    setPercent(4);
+    setPercent(null);
 
     try {
-      const file = await requestDownloadMany(target, (progress) => {
-        setMessage(progress.message);
-        setPercent(progress.percent);
-      });
-      triggerBrowserDownload(file.blob, file.filename);
+      const file = await requestDownloadMany(
+        target,
+        (progress) => {
+          setMessage(progress.message);
+          setPercent(progress.percent);
+        },
+        controller.signal,
+      );
+      if (file.blob && !file.savedViaBrowser) {
+        triggerBrowserDownload(file.blob, file.filename);
+        setLastFile({ blob: file.blob, filename: file.filename });
+        setShareUntil(Date.now() + SHARE_MS);
+      } else {
+        setLastFile(null);
+      }
       rememberUrls(target);
-      setLastFile({ blob: file.blob, filename: file.filename });
       setStatus("success");
       setPercent(100);
       setMessage(
-        formatSuccessMessage({
-          platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
-          filename: file.filename,
-          size: file.size,
-        }),
+        file.savedViaBrowser
+          ? "Descarga iniciada. Revisa las descargas del navegador."
+          : formatSuccessMessage({
+              platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
+              filename: file.filename,
+              size: file.size,
+            }),
       );
       vibrateSuccess();
     } catch (error) {
       fail(error instanceof Error ? error.message : "No se pudo descargar.");
+    } finally {
+      inFlight.current = false;
+      abortRef.current = null;
     }
   }
 
   async function handlePasteAndDownload() {
     if (busy) {
+      abortRef.current?.abort();
       return;
     }
 
@@ -163,7 +208,7 @@ export default function App() {
       const text = await readClipboardText();
       await downloadFromText(text);
     } catch {
-      fail("No pude leer el portapapeles. Copia el enlace y toca otra vez.");
+      fail("No pude leer el portapapeles. Copia el enlace y pegalo con Ctrl+V.");
     }
   }
 
@@ -188,16 +233,14 @@ export default function App() {
 
   const buttonLabel =
     status === "working"
-      ? percent != null
-        ? `${percent}%`
-        : "Bajando"
+      ? "Cancelar"
       : status === "success"
         ? "Listo"
         : "Pegar y descargar";
 
   return (
     <main className="stage relative min-h-dvh overflow-hidden bg-void text-ink">
-      <Suspense fallback={null}>
+      <Suspense fallback={<div className="pulse-fallback pointer-events-none absolute inset-0" />}>
         <PulseScene status={status} anchorRef={buttonRef} />
       </Suspense>
       <div className="stage-scrim-top pointer-events-none absolute inset-x-0 top-0 z-[1]" />
@@ -218,11 +261,10 @@ export default function App() {
         ref={buttonRef}
         type="button"
         onClick={handlePasteAndDownload}
-        disabled={busy}
         aria-busy={busy}
-        aria-label={status === "working" ? "Bajando" : buttonLabel}
+        aria-label={buttonLabel}
         data-status={status}
-        className={`paste-btn stage-cta absolute z-10 grid h-52 w-52 place-items-center rounded-full text-center font-display text-2xl leading-tight text-void transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-void disabled:cursor-wait sm:h-60 sm:w-60 sm:text-[1.7rem] ${
+        className={`paste-btn stage-cta absolute z-10 grid h-52 w-52 place-items-center rounded-full text-center font-display text-2xl leading-tight text-void transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-4 focus-visible:ring-offset-void sm:h-60 sm:w-60 sm:text-[1.7rem] ${
           status === "success"
             ? "bg-ok"
             : status === "error"
@@ -233,7 +275,7 @@ export default function App() {
         {status === "working" ? (
           <span className="flex flex-col items-center gap-2">
             <span className="h-8 w-8 animate-spin rounded-full border-2 border-void/20 border-t-void" />
-            {percent != null ? `${percent}%` : "Bajando"}
+            {percent != null ? `${percent}%` : "Cancelar"}
           </span>
         ) : status === "success" ? (
           <span className="flex flex-col items-center gap-2">
@@ -263,7 +305,7 @@ export default function App() {
           {message}
         </p>
 
-        {status === "success" && lastFile ? (
+        {canShareLast && lastFile ? (
           <button
             type="button"
             onClick={handleShareFile}

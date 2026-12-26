@@ -10,6 +10,24 @@ export type DownloadProgress = {
   percent: number | null;
 };
 
+export type DownloadOutcome = {
+  blob?: Blob;
+  filename: string;
+  size: number;
+  type: string;
+  savedViaBrowser: boolean;
+};
+
+type JobHandle = {
+  id: string;
+  token: string;
+  requestId: string;
+};
+
+const BLOB_LIMIT = 8 * 1024 * 1024;
+const TERMINAL_OK = new Set(["READY", "done"]);
+const TERMINAL_BAD = new Set(["FAILED", "CANCELLED", "EXPIRED", "error"]);
+
 export function filenameFromDisposition(header: string | null): string {
   if (!header) {
     return "al-toque-media";
@@ -26,65 +44,126 @@ export function filenameFromDisposition(header: string | null): string {
 
 export async function requestDownload(
   url: string,
-): Promise<{ blob: Blob; filename: string; size: number; type: string }> {
+): Promise<DownloadOutcome> {
   return requestDownloadMany([url]);
 }
 
 export async function requestDownloadMany(
   urls: string[],
   onProgress?: (progress: DownloadProgress) => void,
-): Promise<{ blob: Blob; filename: string; size: number; type: string }> {
+  signal?: AbortSignal,
+): Promise<DownloadOutcome> {
+  const requestId = createRequestId();
+  let job: JobHandle | null = null;
+
   try {
-    return await downloadWithJob(urls, onProgress);
-  } catch {
-    return downloadDirect(urls, onProgress);
+    job = await createJob(urls, requestId, signal);
+    await watchJob(job, onProgress, signal);
+    return fetchJobFile(job, signal);
+  } catch (error) {
+    if (signal?.aborted) {
+      if (job) {
+        await cancelJob(job);
+      }
+      throw new Error("Descarga cancelada.");
+    }
+    if (job) {
+      throw error instanceof Error ? error : new Error("No se pudo descargar.");
+    }
+    if (isCompatibilityFailure(error)) {
+      return downloadDirect(urls, onProgress, signal);
+    }
+    throw error instanceof Error ? error : new Error("No se pudo descargar.");
   }
 }
 
-async function downloadWithJob(
-  urls: string[],
-  onProgress?: (progress: DownloadProgress) => void,
-): Promise<{ blob: Blob; filename: string; size: number; type: string }> {
+export async function cancelJob(job: JobHandle): Promise<void> {
+  try {
+    await fetch(apiUrl(`/api/jobs/${job.id}/cancel?token=${encodeURIComponent(job.token)}`), {
+      method: "POST",
+    });
+  } catch {
+    // Cancellation is best-effort if the network already dropped.
+  }
+}
+
+async function createJob(urls: string[], requestId: string, signal?: AbortSignal): Promise<JobHandle> {
   const created = await fetch(apiUrl("/api/jobs"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(urls.length === 1 ? { url: urls[0] } : { urls }),
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": requestId,
+    },
+    body: JSON.stringify({
+      ...(urls.length === 1 ? { url: urls[0] } : { urls }),
+      request_id: requestId,
+    }),
+    signal,
   });
   if (!created.ok) {
     throw new Error(await readError(created));
   }
-  const job = (await created.json()) as { id: string; token: string };
-  await watchJob(job.id, onProgress);
-  const fileResponse = await fetch(
-    apiUrl(`/api/jobs/${job.id}/file?token=${encodeURIComponent(job.token)}`),
-  );
-  if (!fileResponse.ok) {
-    throw new Error(await readError(fileResponse));
-  }
-  return toFile(fileResponse);
+  const payload = (await created.json()) as { id: string; token: string };
+  return { id: payload.id, token: payload.token, requestId };
 }
 
 async function downloadDirect(
   urls: string[],
   onProgress?: (progress: DownloadProgress) => void,
-): Promise<{ blob: Blob; filename: string; size: number; type: string }> {
+  signal?: AbortSignal,
+): Promise<DownloadOutcome> {
   onProgress?.({ message: "Descargando...", percent: null });
   const response = await fetch(apiUrl("/api/download"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(urls.length === 1 ? { url: urls[0] } : { urls }),
+    signal,
   });
   if (!response.ok) {
     throw new Error(await readError(response));
   }
-  return toFile(response);
+  return toOutcome(response);
 }
 
 async function watchJob(
-  jobId: string,
+  job: JobHandle,
   onProgress?: (progress: DownloadProgress) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(apiUrl(`/api/jobs/${jobId}/events`));
+  let attempts = 0;
+  while (attempts < 4) {
+    try {
+      await readEventStream(job, onProgress, signal);
+      return;
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+      attempts += 1;
+      const recovered = await recoverJob(job);
+      if (recovered === "ready") {
+        return;
+      }
+      if (recovered === "failed") {
+        throw error instanceof Error ? error : new Error("No se pudo descargar.");
+      }
+      if (attempts >= 4) {
+        throw new Error("Se perdio el seguimiento de la descarga.");
+      }
+      await wait(300 * 2 ** attempts);
+    }
+  }
+}
+
+async function readEventStream(
+  job: JobHandle,
+  onProgress?: (progress: DownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    apiUrl(`/api/jobs/${job.id}/events?token=${encodeURIComponent(job.token)}`),
+    { signal },
+  );
   if (!response.ok || !response.body) {
     throw new Error("No se pudo seguir el progreso.");
   }
@@ -108,23 +187,97 @@ async function watchJob(
         percent: number | null;
       };
       onProgress?.({ message: payload.message, percent: payload.percent });
-      if (payload.status === "error") {
+      if (TERMINAL_BAD.has(payload.status)) {
         throw new Error(payload.message || "No se pudo descargar.");
       }
-      if (payload.status === "done") {
+      if (TERMINAL_OK.has(payload.status)) {
         return;
       }
     }
   }
+
+  const recovered = await recoverJob(job);
+  if (recovered === "ready") {
+    return;
+  }
+  throw new Error("Se perdio el seguimiento de la descarga.");
 }
 
-async function toFile(response: Response) {
+async function recoverJob(job: JobHandle): Promise<"ready" | "failed" | "active"> {
+  try {
+    const response = await fetch(
+      apiUrl(`/api/jobs/${job.id}?token=${encodeURIComponent(job.token)}`),
+    );
+    if (!response.ok) {
+      return "failed";
+    }
+    const payload = (await response.json()) as { status: string; message?: string };
+    if (TERMINAL_OK.has(payload.status)) {
+      return "ready";
+    }
+    if (TERMINAL_BAD.has(payload.status)) {
+      throw new Error(payload.message || "No se pudo descargar.");
+    }
+    return "active";
+  } catch (error) {
+    if (error instanceof Error && error.message !== "Failed to fetch") {
+      throw error;
+    }
+    return "active";
+  }
+}
+
+async function fetchJobFile(job: JobHandle, signal?: AbortSignal): Promise<DownloadOutcome> {
+  const fileUrl = apiUrl(`/api/jobs/${job.id}/file?token=${encodeURIComponent(job.token)}`);
+  const headSize = await probeSize(fileUrl, signal);
+  if (headSize != null && headSize > BLOB_LIMIT) {
+    triggerUrlDownload(fileUrl);
+    return {
+      filename: "al-toque-media",
+      size: headSize,
+      type: "application/octet-stream",
+      savedViaBrowser: true,
+    };
+  }
+
+  const fileResponse = await fetch(fileUrl, { signal });
+  if (!fileResponse.ok) {
+    throw new Error(await readError(fileResponse));
+  }
+  return toOutcome(fileResponse);
+}
+
+async function probeSize(fileUrl: string, signal?: AbortSignal): Promise<number | null> {
+  try {
+    const response = await fetch(fileUrl, { method: "GET", headers: { Range: "bytes=0-0" }, signal });
+    const length = response.headers.get("content-length") || response.headers.get("x-altoque-size");
+    if (response.body) {
+      await response.body.cancel();
+    }
+    return length ? Number(length) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function toOutcome(response: Response): Promise<DownloadOutcome> {
+  const sizeHeader = response.headers.get("content-length") || response.headers.get("x-altoque-size");
+  const size = sizeHeader ? Number(sizeHeader) : 0;
+  const filename = filenameFromDisposition(response.headers.get("content-disposition"));
+  const type = response.headers.get("content-type") || "application/octet-stream";
+
+  if (size > BLOB_LIMIT) {
+    const blob = await response.blob();
+    return { blob, filename, size: blob.size, type, savedViaBrowser: false };
+  }
+
   const blob = await response.blob();
   return {
     blob,
-    filename: filenameFromDisposition(response.headers.get("content-disposition")),
+    filename,
     size: blob.size,
-    type: blob.type || response.headers.get("content-type") || "application/octet-stream",
+    type: blob.type || type,
+    savedViaBrowser: false,
   };
 }
 
@@ -138,6 +291,23 @@ async function readError(response: Response): Promise<string> {
   return "No se pudo descargar este enlace.";
 }
 
+function isCompatibilityFailure(error: unknown): boolean {
+  return error instanceof TypeError;
+}
+
+function createRequestId(): string {
+  if (crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
 export function triggerBrowserDownload(blob: Blob, filename: string): void {
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -149,11 +319,32 @@ export function triggerBrowserDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(objectUrl);
 }
 
-export async function shareDownloadedFile(blob: Blob, filename: string): Promise<boolean> {
-  const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
-  if (!navigator.canShare?.({ files: [file] })) {
+export function triggerUrlDownload(url: string): void {
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.rel = "noopener";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+export function canShareFiles(blob: Blob, filename: string): boolean {
+  if (!navigator.canShare || !navigator.share) {
     return false;
   }
+  const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
+  try {
+    return navigator.canShare({ files: [file] });
+  } catch {
+    return false;
+  }
+}
+
+export async function shareDownloadedFile(blob: Blob, filename: string): Promise<boolean> {
+  if (!canShareFiles(blob, filename)) {
+    return false;
+  }
+  const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
   await navigator.share({ files: [file], title: filename });
   return true;
 }

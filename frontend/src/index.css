@@ -31,6 +31,12 @@ body {
   height: 100%;
 }
 
+.pulse-fallback {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 61, 110, 0.28), transparent 34%),
+    radial-gradient(circle at 50% 50%, rgba(255, 241, 230, 0.08), transparent 52%);
+}
+
 .stage-header {
   top: max(1.1rem, env(safe-area-inset-top));
 }
