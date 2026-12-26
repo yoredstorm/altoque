@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import mimetypes
 import threading
 import zipfile
@@ -12,13 +13,15 @@ from app.filenames import safe_download_name
 from app.media import needs_transcode, probe_media, transcode_to_mp4
 
 ProgressFn = Callable[[str, int | None], None]
+ytdlp_logger = logging.getLogger("altoque.ytdlp")
 
-# Prefer a single progressive MP4 with H.264 + audio so no merge or transcode is needed.
+# Prefer the best H.264 video plus AAC/M4A audio so the merged MP4 needs no transcode.
 # TikTok labels its codecs as h264/h265 (not avc1), so match both names.
 FORMAT_SELECTOR = (
-    "b[ext=mp4][vcodec~='^(avc|h264)'][acodec!=none]"
-    "/b[vcodec~='^(avc|h264)'][acodec!=none]"
-    "/bv*[vcodec~='^(avc|h264)']+ba/b[vcodec~='^(avc|h264)']"
+    "bv*[vcodec~='^(avc|h264)']+ba[acodec~='^(aac|mp4a)']"
+    "/b[ext=mp4][vcodec~='^(avc|h264)'][acodec~='^(aac|mp4a)']"
+    "/bv*[vcodec~='^(avc|h264)']+ba"
+    "/b[vcodec~='^(avc|h264)']"
     "/b[ext=mp4]/b"
 )
 
@@ -46,6 +49,13 @@ PRIVATE_HINTS = (
     "restricted",
     "confirm your age",
     "only available",
+)
+BLOCKED_HINTS = (
+    "not a bot",
+    "captcha",
+    "too many requests",
+    "http error 429",
+    "rate limit",
 )
 
 
@@ -105,7 +115,8 @@ def download_media(
         "noplaylist": False,
         "playlistend": 20,
         "quiet": True,
-        "no_warnings": True,
+        "no_warnings": False,
+        "logger": ytdlp_logger,
         "restrictfilenames": True,
         "noprogress": True,
         "socket_timeout": 20,
@@ -246,6 +257,11 @@ def _media_type(path: Path) -> str:
 
 def _map_extract_error(exc: Exception) -> DownloadError:
     text = str(exc).lower()
+    if any(hint in text for hint in BLOCKED_HINTS):
+        return DownloadError(
+            "PLATFORM_BLOCKED",
+            "La plataforma bloqueo temporalmente la descarga desde este servidor. Intenta de nuevo mas tarde.",
+        )
     if any(hint in text for hint in PRIVATE_HINTS):
         return DownloadError(
             "PRIVATE_OR_UNAVAILABLE",

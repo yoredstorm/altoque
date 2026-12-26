@@ -88,6 +88,8 @@ Esta version esta pensada para **una sola instancia**. Los trabajos viven en mem
 
 `GET /api/metrics` responde solo si `METRICS_TOKEN` esta definido y se envia `X-Metrics-Token`.
 
+Los logs salen por stderr con fecha, nivel, modulo y contexto (`job=<id>`, plataforma, codigo de error, detalle de yt-dlp y pico de RSS del worker). Con `LOG_LEVEL=DEBUG` se agrega el detalle interno de yt-dlp. YouTube usa `deno` + `yt-dlp-ejs` (instalados por `requirements.txt`) para resolver los retos JavaScript; si falta el runtime, los logs lo muestran como warning.
+
 Para revisar extractores con enlaces propios o autorizados:
 
 ```powershell

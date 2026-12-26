@@ -36,3 +36,5 @@ services:
         value: "true"
       - key: METRICS_TOKEN
         sync: false
+      - key: LOG_LEVEL
+        value: INFO

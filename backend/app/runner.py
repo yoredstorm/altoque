@@ -47,6 +47,7 @@ async def run_worker_download(
     command: Sequence[str] | None = None,
     memory_limit_mb: int = 0,
     on_memory: MemoryFn | None = None,
+    context: str = "-",
 ) -> DownloadResult:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -76,6 +77,7 @@ async def run_worker_download(
                 **platform_kwargs,
             )
         except OSError as exc:
+            logger.exception("worker.spawn_failed context=%s", context)
             raise DownloadError("DOWNLOAD_FAILED", "No se pudo iniciar la descarga.") from exc
 
         loop = asyncio.get_running_loop()
@@ -87,10 +89,16 @@ async def run_worker_download(
 
         while True:
             if cancel_event and cancel_event.is_set():
+                logger.info("worker.cancelled context=%s", context)
                 await _kill_process_tree(proc)
                 raise DownloadError("CANCELLED", "La descarga se cancelo.")
             now = loop.time()
             if now >= deadline:
+                logger.warning(
+                    "worker.timeout context=%s timeout_s=%.1f",
+                    context,
+                    timeout_seconds,
+                )
                 await _kill_process_tree(proc)
                 raise DownloadError("TIMEOUT", "La descarga tardo demasiado.")
             if memory_limit_mb and now - last_memory_check >= MEMORY_CHECK_INTERVAL_SECONDS:
@@ -100,6 +108,12 @@ async def run_worker_download(
                     observed_memory = True
                     peak_rss = max(peak_rss, rss)
                     if rss > memory_limit_mb:
+                        logger.error(
+                            "worker.memory_limit context=%s rss_mb=%.1f limit_mb=%d",
+                            context,
+                            rss,
+                            memory_limit_mb,
+                        )
                         await _kill_process_tree(proc)
                         raise DownloadError(
                             "RESOURCE_LIMIT",
@@ -131,23 +145,42 @@ async def run_worker_download(
             try:
                 await asyncio.wait_for(proc.wait(), timeout=5)
             except TimeoutError:
+                logger.warning(
+                    "worker.timeout context=%s timeout_s=%.1f",
+                    context,
+                    timeout_seconds,
+                )
                 await _kill_process_tree(proc)
                 raise DownloadError("TIMEOUT", "La descarga tardo demasiado.") from None
 
+        log_handle.close()
+        detail = _tail_oneline(log_path)
         if error_payload:
-            raise DownloadError(
-                str(error_payload.get("code") or "DOWNLOAD_FAILED"),
-                str(error_payload.get("message") or "No se pudo descargar este enlace."),
+            code = str(error_payload.get("code") or "DOWNLOAD_FAILED")
+            message = str(error_payload.get("message") or "No se pudo descargar este enlace.")
+            logger.warning(
+                "worker.failed context=%s code=%s message=%s detail=%s",
+                context,
+                code,
+                message,
+                detail,
             )
+            raise DownloadError(code, message)
         if result_payload:
+            if "WARNING" in detail or "ERROR" in detail:
+                logger.warning("worker.warnings context=%s detail=%s", context, detail)
+            elif detail:
+                logger.debug("worker.log context=%s detail=%s", context, detail)
             return _result_from_payload(result_payload, dest)
-        logger.warning(
-            "Worker exited without result (code=%s): %s",
+        logger.error(
+            "worker.crashed context=%s returncode=%s detail=%s",
+            context,
             proc.returncode,
-            _tail(log_path),
+            detail,
         )
         raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
     except asyncio.CancelledError:
+        logger.warning("worker.cancelled_by_parent context=%s", context)
         if proc is not None:
             await _kill_process_tree(proc)
         raise
@@ -156,9 +189,15 @@ async def run_worker_download(
             with contextlib.suppress(Exception):
                 await _kill_process_tree(proc)
         log_handle.close()
-        if observed_memory and on_memory is not None:
-            with contextlib.suppress(Exception):
-                on_memory(peak_rss)
+        if observed_memory:
+            logger.info(
+                "worker.memory context=%s peak_rss_mb=%.1f",
+                context,
+                peak_rss,
+            )
+            if on_memory is not None:
+                with contextlib.suppress(Exception):
+                    on_memory(peak_rss)
 
 
 def _parse_payload(line: bytes) -> dict | None:
@@ -234,9 +273,10 @@ async def _taskkill_tree(pid: int) -> None:
         pass
 
 
-def _tail(path: Path, limit: int = 2000) -> str:
+def _tail_oneline(path: Path, limit: int = 4000) -> str:
     try:
         data = path.read_bytes()
     except OSError:
         return ""
-    return data[-limit:].decode("utf-8", "replace").strip()
+    text = data[-limit:].decode("utf-8", "replace").strip()
+    return " | ".join(line.strip() for line in text.splitlines() if line.strip())

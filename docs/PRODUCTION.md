@@ -78,6 +78,8 @@ No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pru
 ## 6. Monitoreo y mantenimiento
 
 - Revisar `/api/health` y, con token, `/api/metrics` (incluye `apiRssMb`, `workerLastRssMb` y `workerPeakRssMb`).
+- Los logs de la API incluyen `job=<id>`, plataforma, codigo, mensaje, detalle encadenado del error de yt-dlp/worker y pico de RSS. Subir `LOG_LEVEL=DEBUG` solo para diagnosticar un caso puntual.
+- YouTube depende de `deno==2.9.10` y `yt-dlp-ejs==0.9.0` en `requirements.txt`; sin ellos yt-dlp omite formatos y puede fallar la descarga. Si el error es `PLATFORM_BLOCKED`, la plataforma pidio captcha/verificacion desde la IP de Render y conviene reintentar mas tarde.
 - Programar `backend/scripts/check_extractors.py` con `ALTOQUE_SAMPLE_URLS` autorizadas.
 - Actualizar `yt-dlp` en un entorno de prueba, correr pytest y una muestra autorizada, y conservar la version anterior para rollback.
 - Rotar `METRICS_TOKEN` si se expone.

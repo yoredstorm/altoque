@@ -41,6 +41,7 @@ from app.jobs import (
     Job,
     JobStore,
 )
+from app.logging_config import configure_logging
 from app.memory import read_rss_mb
 from app.metrics import metrics
 from app.netguard import assert_public_destination
@@ -65,6 +66,7 @@ STATUS_BY_CODE = {
     "RATE_LIMITED": 429,
     "DOWNLOAD_FAILED": 502,
     "RESOURCE_LIMIT": 503,
+    "PLATFORM_BLOCKED": 503,
 }
 
 RETRYABLE = {"DOWNLOAD_FAILED", "TIMEOUT"}
@@ -76,6 +78,7 @@ PERMANENT = {
     "CANCELLED",
     "UNAUTHORIZED",
     "RESOURCE_LIMIT",
+    "PLATFORM_BLOCKED",
 }
 
 
@@ -86,6 +89,7 @@ def create_app(
     dns_check: bool = True,
     worker_command: Sequence[str] | None = None,
 ) -> FastAPI:
+    configure_logging()
     limiter = Limiter(key_func=client_id_from_request, default_limits=[])
     root = Path(download_root or settings.download_root or tempfile.gettempdir()) / "altoque"
     root.mkdir(parents=True, exist_ok=True)
@@ -223,6 +227,7 @@ def create_app(
                             command=worker_command,
                             memory_limit_mb=settings.worker_memory_limit_mb,
                             on_memory=metrics.record_worker_memory,
+                            context=job.id if job else "-",
                         )
                     if job and job.cancel_event.is_set():
                         raise DownloadError("CANCELLED", "La descarga se cancelo.")
@@ -236,6 +241,12 @@ def create_app(
                     last_error = DownloadError("TIMEOUT", "La descarga tardo demasiado.")
                     if attempt == 2:
                         raise last_error from exc
+                    logger.warning(
+                        "download.retry job=%s platform=%s attempt=%d code=TIMEOUT",
+                        job.id if job else "-",
+                        platform_name(url),
+                        attempt + 1,
+                    )
                     if job:
                         await _set_status(job, DOWNLOADING, "Reintentando...", None)
                     await asyncio.sleep((2**attempt) * 0.2 + random.random() * 0.2)
@@ -243,6 +254,14 @@ def create_app(
                     last_error = exc
                     if exc.code in PERMANENT or exc.code not in RETRYABLE or attempt == 2:
                         raise
+                    logger.warning(
+                        "download.retry job=%s platform=%s attempt=%d code=%s message=%s",
+                        job.id if job else "-",
+                        platform_name(url),
+                        attempt + 1,
+                        exc.code,
+                        exc.message,
+                    )
                     if job:
                         await _set_status(job, DOWNLOADING, "Reintentando...", None)
                     await asyncio.sleep((2**attempt) * 0.2 + random.random() * 0.2)
@@ -275,6 +294,12 @@ def create_app(
         cancel_event = threading.Event()
         shadow = Job(id=job_dir.name, urls=urls, token="", request_id=job_dir.name, client_id=client_id)
         shadow.cancel_event = cancel_event
+        logger.info(
+            "download.start ref=%s platform=%s urls=%d",
+            shadow.id,
+            platform_name(urls[0]) if urls else None,
+            len(urls),
+        )
 
         try:
             async with global_slots:
@@ -284,14 +309,21 @@ def create_app(
                 )
         except TimeoutError:
             cancel_event.set()
+            logger.error("download.timeout ref=%s timeout_s=%d", shadow.id, settings.job_timeout_seconds)
             _cleanup(job_dir)
             return _error("TIMEOUT", "La descarga tardo demasiado.")
-        except (UrlGuardError, DownloadError):
+        except (UrlGuardError, DownloadError) as exc:
             cancel_event.set()
+            logger.error(
+                "download.failed ref=%s code=%s message=%s",
+                shadow.id,
+                exc.code,
+                exc.message,
+            )
             _cleanup(job_dir)
             raise
         except Exception:
-            logger.exception("Download failed")
+            logger.exception("download.unexpected ref=%s", shadow.id)
             cancel_event.set()
             _cleanup(job_dir)
             return _error("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
@@ -300,6 +332,7 @@ def create_app(
             _cleanup(job_dir)
 
         size = result.path.stat().st_size if result.path.exists() else 0
+        logger.info("download.ready ref=%s bytes=%d", shadow.id, size)
         return FileResponse(
             path=result.path,
             filename=result.filename,
@@ -327,6 +360,12 @@ def create_app(
         job.work_dir = root / job.id
         job.work_dir.mkdir(parents=True, exist_ok=True)
         metrics.mark_started()
+        logger.info(
+            "job.created job=%s platform=%s urls=%d",
+            job.id,
+            platform_name(urls[0]) if urls else None,
+            len(urls),
+        )
 
         async def runner() -> None:
             job.started_at = time.time()
@@ -349,15 +388,43 @@ def create_app(
                 job.finished_at = time.time()
                 size = job.result.path.stat().st_size if job.result and job.result.path.exists() else 0
                 metrics.mark_completed(job.platform, size)
+                logger.info(
+                    "job.ready job=%s platform=%s bytes=%d elapsed_s=%.1f",
+                    job.id,
+                    job.platform,
+                    size,
+                    job.finished_at - job.started_at,
+                )
             except DownloadError as exc:
+                logger.error(
+                    "job.failed job=%s platform=%s code=%s message=%s elapsed_s=%.1f",
+                    job.id,
+                    job.platform,
+                    exc.code,
+                    exc.message,
+                    time.time() - job.started_at,
+                )
                 _fail_job(job, exc.code, exc.message)
             except UrlGuardError as exc:
+                logger.error(
+                    "job.failed job=%s platform=%s code=%s message=%s",
+                    job.id,
+                    job.platform,
+                    exc.code,
+                    exc.message,
+                )
                 _fail_job(job, exc.code, exc.message)
             except TimeoutError:
+                logger.error(
+                    "job.timeout job=%s platform=%s timeout_s=%d",
+                    job.id,
+                    job.platform,
+                    settings.job_timeout_seconds,
+                )
                 job.cancel_event.set()
                 _fail_job(job, "TIMEOUT", "La descarga tardo demasiado.")
             except Exception:
-                logger.exception("Job failed %s", job.id)
+                logger.exception("job.crashed job=%s platform=%s", job.id, job.platform)
                 _fail_job(job, "DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
             if job.status != READY and job.work_dir:
                 _cleanup(job.work_dir)
@@ -418,6 +485,7 @@ def create_app(
         job.error_code = "CANCELLED"
         job.finished_at = time.time()
         metrics.mark_cancelled()
+        logger.info("job.cancel job=%s", job.id)
         # The runner kills the worker process and removes the work dir after it exits.
         await jobs.publish(job, force=True)
         return job.snapshot()

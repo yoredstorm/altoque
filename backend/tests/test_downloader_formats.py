@@ -5,7 +5,15 @@ from yt_dlp import YoutubeDL
 from app import downloader
 
 
-def _fmt(format_id: str, vcodec: str, acodec: str = "aac", tbr: int = 1000, ext: str = "mp4") -> dict:
+def _fmt(
+    format_id: str,
+    vcodec: str,
+    acodec: str = "aac",
+    tbr: int = 1000,
+    ext: str = "mp4",
+    width: int = 1080,
+    height: int = 1920,
+) -> dict:
     return {
         "format_id": format_id,
         "url": f"https://example.invalid/{format_id}",
@@ -13,8 +21,8 @@ def _fmt(format_id: str, vcodec: str, acodec: str = "aac", tbr: int = 1000, ext:
         "vcodec": vcodec,
         "acodec": acodec,
         "tbr": tbr,
-        "width": 1080,
-        "height": 1920,
+        "width": width,
+        "height": height,
     }
 
 
@@ -65,3 +73,42 @@ def test_format_selector_merges_h264_video_with_audio_before_using_h265():
 def test_format_selector_falls_back_to_mp4_when_only_h265_exists():
     selected = _select([_fmt("h265", "h265", "aac", tbr=2600)])
     assert selected == ["h265"]
+
+
+def test_format_selector_prefers_best_h264_video_plus_m4a_over_low_res_muxed():
+    selected = _select(
+        [
+            _fmt("muxed-360", "h264", "aac", tbr=600, width=360, height=640),
+            _fmt("video-1080", "h264", "none", tbr=2500, width=1080, height=1920),
+            _fmt("audio-aac", "none", "mp4a.40.2", ext="m4a", tbr=128),
+        ]
+    )
+    assert any("video-1080" in item for item in selected)
+    assert any("audio-aac" in item for item in selected)
+    assert all("muxed-360" not in item for item in selected)
+
+
+def test_format_selector_prefers_aac_audio_over_higher_bitrate_opus():
+    selected = _select(
+        [
+            _fmt("video-1080", "h264", "none", tbr=2500),
+            _fmt("audio-aac", "none", "mp4a.40.2", ext="m4a", tbr=128),
+            _fmt("audio-opus", "none", "opus", ext="webm", tbr=160),
+        ]
+    )
+    assert any("video-1080" in item for item in selected)
+    assert any("audio-aac" in item for item in selected)
+    assert all("audio-opus" not in item for item in selected)
+
+
+def test_map_extract_error_maps_bot_check_to_platform_blocked():
+    mapped = downloader._map_extract_error(
+        RuntimeError("ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies")
+    )
+    assert mapped.code == "PLATFORM_BLOCKED"
+    assert "bloqueo" in mapped.message.lower()
+
+
+def test_map_extract_error_keeps_private_content_private():
+    mapped = downloader._map_extract_error(RuntimeError("This video is private"))
+    assert mapped.code == "PRIVATE_OR_UNAVAILABLE"
