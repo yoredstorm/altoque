@@ -1,11 +1,19 @@
 import { useEffect, useRef, type RefObject } from "react";
 import * as THREE from "three";
+import {
+  prefersReducedMotion,
+  tiltFromOrientation,
+  tiltFromPointer,
+  type Tilt,
+} from "../lib/motion";
 
 export type SceneStatus = "idle" | "working" | "success" | "error";
 
 type PulseSceneProps = {
   status: SceneStatus;
   anchorRef: RefObject<HTMLElement | null>;
+  catching?: boolean;
+  tint?: number | null;
 };
 
 const COLORS = {
@@ -42,13 +50,28 @@ const glowFragment = /* glsl */ `
   }
 `;
 
-export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
+export default function PulseScene({
+  status,
+  anchorRef,
+  catching = false,
+  tint = null,
+}: PulseSceneProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef(status);
+  const catchingRef = useRef(catching);
+  const tintRef = useRef(tint);
 
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
+
+  useEffect(() => {
+    catchingRef.current = catching;
+  }, [catching]);
+
+  useEffect(() => {
+    tintRef.current = tint;
+  }, [tint]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -56,7 +79,7 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
       return;
     }
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion();
     const mobile = window.innerWidth < 640;
     const lowEnd = mobile || (navigator.hardwareConcurrency || 8) <= 4;
     const armCount = 3;
@@ -208,13 +231,40 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
     const fieldDust = new THREE.Points(dustGeometry, dustMaterial);
     scene.add(fieldDust);
 
-    const pointer = { x: 0, y: 0 };
+    const tilt: Tilt = { x: 0, y: 0 };
+    let usingGyro = false;
+    const catcher = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 12, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff4ea,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    scene.add(catcher);
+
     const onPointerMove = (event: PointerEvent) => {
-      pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
-      pointer.y = (event.clientY / window.innerHeight) * 2 - 1;
+      if (usingGyro) {
+        return;
+      }
+      const next = tiltFromPointer(event.clientX, event.clientY, window.innerWidth, window.innerHeight);
+      tilt.x = next.x;
+      tilt.y = next.y;
+    };
+    const onOrientation = (event: DeviceOrientationEvent) => {
+      const next = tiltFromOrientation(event.beta, event.gamma);
+      if (!next) {
+        return;
+      }
+      usingGyro = true;
+      tilt.x = next.x;
+      tilt.y = next.y;
     };
     if (!reduced) {
       window.addEventListener("pointermove", onPointerMove, { passive: true });
+      window.addEventListener("deviceorientation", onOrientation, { passive: true });
     }
 
     const worldTarget = new THREE.Vector3();
@@ -287,6 +337,7 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
     let frame = 0;
     let visible = document.visibilityState === "visible";
     let contextLost = false;
+    let catchStarted = 0;
     const clock = new THREE.Clock();
     const lookTarget = new THREE.Vector3();
 
@@ -307,28 +358,46 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
       }
       const elapsed = clock.getElapsedTime();
       const current = statusRef.current;
-      const color = COLORS[current];
+      const catchingNow = catchingRef.current;
+      const color = catchingNow && tintRef.current != null ? tintRef.current : COLORS[current];
       const speed = reduced
         ? 0.04
         : current === "working"
           ? 1.45
           : current === "success"
             ? 0.78
-            : 0.32;
+            : current === "error"
+              ? 0.08
+              : catchingNow
+                ? 1.1
+                : 0.32;
 
       alignGalaxy();
 
       if (!reduced) {
-        camera.position.x += (pointer.x * 0.28 - camera.position.x) * 0.04;
-        camera.position.y += (-pointer.y * 0.18 - camera.position.y) * 0.04;
+        camera.position.x += (tilt.x * 0.22 - camera.position.x) * 0.045;
+        camera.position.y += (-tilt.y * 0.14 - camera.position.y) * 0.045;
+        stars.position.x += (tilt.x * 0.92 - stars.position.x) * 0.05;
+        stars.position.y += (-tilt.y * 0.62 - stars.position.y) * 0.05;
+        fieldDust.position.x += (tilt.x * 0.48 - fieldDust.position.x) * 0.06;
+        fieldDust.position.y += (-tilt.y * 0.34 - fieldDust.position.y) * 0.06;
+        document.documentElement.style.setProperty("--tilt-x", `${(-tilt.x * 10).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--tilt-y", `${(tilt.y * 8).toFixed(2)}px`);
       }
       lookTarget.copy(galaxy.position);
       camera.lookAt(lookTarget);
 
       glowMaterial.uniforms.uColor.value.setHex(color);
       glowMaterial.uniforms.uTime.value = elapsed;
-      glowMaterial.uniforms.uPulse.value =
-        current === "working" ? 1.15 + Math.sin(elapsed * 6) * 0.18 : 1;
+      glowMaterial.uniforms.uPulse.value = catchingNow
+        ? 1.35 + Math.sin(elapsed * 8) * 0.2
+        : current === "working"
+          ? 1.15 + Math.sin(elapsed * 6) * 0.18
+          : current === "success"
+            ? 1.22
+            : current === "idle"
+              ? 0.96 + Math.sin(elapsed * 1.4) * 0.08
+              : 1;
 
       (core.material as THREE.MeshBasicMaterial).color.setHex(color);
       (innerGlow.material as THREE.MeshBasicMaterial).color.setHex(color);
@@ -345,9 +414,38 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
       fieldDust.rotation.y = elapsed * 0.02;
       fieldDust.rotation.x = Math.sin(elapsed * 0.08) * 0.04;
 
-      const pulse = current === "working" ? 1 + Math.sin(elapsed * 6) * 0.05 : 1;
+      const pulse =
+        current === "working"
+          ? 1 + Math.sin(elapsed * 6) * 0.05
+          : current === "idle"
+            ? 1 + Math.sin(elapsed * 1.4) * 0.025
+            : catchingNow
+              ? 1.08
+              : 1;
       core.scale.setScalar(pulse);
       innerGlow.scale.setScalar(pulse * 1.04);
+
+      const catchMaterial = catcher.material as THREE.MeshBasicMaterial;
+      if (catchingNow && !reduced) {
+        if (!catchStarted) {
+          catchStarted = elapsed;
+        }
+        const travel = Math.min(1, (elapsed - catchStarted) / 0.78);
+        catcher.visible = true;
+        catchMaterial.opacity = 0.95;
+        catchMaterial.color.setHex(tintRef.current ?? 0xfff4ea);
+        catcher.position.set(
+          galaxy.position.x,
+          galaxy.position.y + 3.4 * (1 - travel),
+          galaxy.position.z,
+        );
+        catcher.scale.setScalar(0.7 + travel * 0.8);
+      } else {
+        catchStarted = 0;
+        catcher.visible = false;
+        catchMaterial.opacity = 0;
+      }
+
       renderer.render(scene, camera);
     };
     tick();
@@ -357,8 +455,13 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
       observer.disconnect();
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("deviceorientation", onOrientation);
+      document.documentElement.style.removeProperty("--tilt-x");
+      document.documentElement.style.removeProperty("--tilt-y");
       document.removeEventListener("visibilitychange", onVisibility);
       renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
+      catcher.geometry.dispose();
+      catchMaterialDispose(catcher);
       galaxyGeometry.dispose();
       galaxyMaterial.dispose();
       starGeometry.dispose();
@@ -381,6 +484,10 @@ export default function PulseScene({ status, anchorRef }: PulseSceneProps) {
   }, [anchorRef]);
 
   return <div ref={hostRef} className="pulse-scene pointer-events-none absolute inset-0" aria-hidden="true" />;
+}
+
+function catchMaterialDispose(mesh: THREE.Mesh): void {
+  (mesh.material as THREE.Material).dispose();
 }
 
 function webglAvailable(): boolean {

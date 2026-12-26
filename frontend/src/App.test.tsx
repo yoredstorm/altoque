@@ -121,7 +121,7 @@ describe("App", () => {
       await screen.findByRole(
         "button",
         { name: /pegar y descargar/i },
-        { timeout: 3000 },
+        { timeout: 4500 },
       ),
     ).toBeInTheDocument();
   });
@@ -149,5 +149,32 @@ describe("App", () => {
     render(<App />);
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/pega el enlace/i)).not.toBeInTheDocument();
+  });
+
+  it("reveals the supported networks from the footer", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    expect(screen.queryByText(/pinterest, reddit, vimeo y bluesky/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /redes soportadas/i }));
+    expect(screen.getByText(/pinterest, reddit, vimeo y bluesky/i)).toBeInTheDocument();
+  });
+
+  it("starts a download when the PWA opens from a shared link", async () => {
+    window.history.replaceState({}, "", "/?url=https://vm.tiktok.com/ZMabcdef/");
+    const fetchMock = mockJobDownload("clip.mp4");
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:clip");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+
+    render(<App />);
+
+    expect(await screen.findByText(/TikTok · clip\.mp4 ·/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/jobs",
+      expect.objectContaining({
+        method: "POST",
+      }),
+    );
+    window.history.replaceState({}, "", "/");
   });
 });

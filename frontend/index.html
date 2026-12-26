@@ -5,7 +5,7 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#07060a" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -21,12 +21,51 @@
       rel="stylesheet"
     />
     <title>Al Toque</title>
+    <style>
+      .boot-splash {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        background: #07060a;
+        color: #f6f1ea;
+      }
+      .boot-splash-inner {
+        display: grid;
+        justify-items: center;
+        gap: 1.4rem;
+      }
+      .boot-splash img {
+        width: min(78vw, 18.5rem);
+        height: auto;
+      }
+      .boot-core {
+        width: 4.4rem;
+        height: 4.4rem;
+        border-radius: 999px;
+        background: radial-gradient(circle, #ff7aa0 0%, #ff3d6e 46%, rgba(255, 61, 110, 0.08) 72%);
+        box-shadow: 0 0 0 10px rgba(255, 61, 110, 0.16), 0 0 42px rgba(255, 61, 110, 0.38);
+        animation: boot-pulse 1.6s ease-out infinite;
+      }
+      @keyframes boot-pulse {
+        0% { transform: scale(0.92); opacity: 0.7; }
+        70% { transform: scale(1.06); opacity: 1; }
+        100% { transform: scale(0.92); opacity: 0.7; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-core { animation: none; }
+      }
+    </style>
   </head>
   <body>
     <div id="root">
-      <p style="margin:0;min-height:100vh;display:grid;place-items:center;background:#07060a;color:#f6f1ea;font-family:sans-serif;text-align:center;padding:24px;">
-        Cargando Al Toque...
-      </p>
+      <div class="boot-splash" role="status" aria-label="Cargando Al Toque">
+        <div class="boot-splash-inner">
+          <img src="/logo.png" alt="" />
+          <div class="boot-core" aria-hidden="true"></div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

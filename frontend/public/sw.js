@@ -1,4 +1,4 @@
-const CACHE = "al-toque-shell-v4";
+const CACHE = "al-toque-shell-v5";
 const SHELL = ["/manifest.webmanifest", "/favicon.png", "/logo.png", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {

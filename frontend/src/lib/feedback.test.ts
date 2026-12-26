@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectPlatform, formatBytes, formatSuccessMessage } from "./feedback";
+import { detectPlatform, formatBytes, formatSuccessMessage, platformTint } from "./feedback";
 
 describe("detectPlatform", () => {
   it("names the network from the pasted url", () => {
@@ -13,6 +13,14 @@ describe("detectPlatform", () => {
   it("does not label YouTube as an available platform", () => {
     expect(detectPlatform("https://www.youtube.com/shorts/abc")).toBe("Enlace");
     expect(detectPlatform("https://youtu.be/abc")).toBe("Enlace");
+  });
+});
+
+describe("platformTint", () => {
+  it("returns a brand-adjacent tint for known networks", () => {
+    expect(platformTint("TikTok")).toBe(0x25f4ee);
+    expect(platformTint("Instagram")).toBe(0xe1306c);
+    expect(platformTint("Enlace")).toBe(0xff3d6e);
   });
 });
 
