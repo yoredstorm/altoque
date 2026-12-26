@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from app.filenames import safe_download_name
+from app.filenames import stamp_download_name
 from app.netguard import assert_public_destination
 
 GOOGLEBOT_UA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
@@ -207,7 +207,7 @@ def download_public_images(
         media = saved[0]
         return DownloadResult(
             path=media,
-            filename=safe_download_name(f"al-toque-imagen{media.suffix}"),
+            filename=stamp_download_name(f"al-toque-imagen{media.suffix}"),
             media_type=_media_type(media),
             partial=partial,
             note="Recuperacion parcial del carrusel." if partial else None,
@@ -219,7 +219,7 @@ def download_public_images(
     artifacts = [
         DownloadArtifact(
             path=media,
-            filename=safe_download_name(f"al-toque-{media.stem.split('-')[-1]}{media.suffix}"),
+            filename=stamp_download_name(f"al-toque-{media.stem.split('-')[-1]}{media.suffix}"),
             media_type=_media_type(media),
         )
         for media in saved

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.config import settings
-from app.filenames import safe_download_name
+from app.filenames import stamp_download_name
 from app.media import needs_transcode, probe_media, transcode_to_mp4
 
 ProgressFn = Callable[[str, int | None], None]
@@ -204,9 +204,9 @@ def download_media(
     if len(files) == 1:
         media = files[0]
         title_stem = Path(title).stem if title else ""
-        filename = safe_download_name(f"{title_stem}{media.suffix}" if title_stem else media.name)
+        filename = stamp_download_name(f"{title_stem}{media.suffix}" if title_stem else media.name)
         if Path(filename).suffix.lower() != media.suffix.lower():
-            filename = f"{filename}{media.suffix}"
+            filename = stamp_download_name(f"{filename}{media.suffix}")
         report("Archivo listo.", 96)
         return DownloadResult(
             path=media,
@@ -231,11 +231,11 @@ def _build_multi_artifacts(files: list[Path], title: str) -> list[DownloadArtifa
     used_names: set[str] = set()
     for index, media in enumerate(files, start=1):
         stem = f"{title_stem}-{index:02d}" if title_stem else media.stem
-        candidate = safe_download_name(f"{stem}{media.suffix}")
+        candidate = stamp_download_name(f"{stem}{media.suffix}")
         if Path(candidate).suffix.lower() != media.suffix.lower():
-            candidate = f"{candidate}{media.suffix}"
+            candidate = stamp_download_name(f"{candidate}{media.suffix}")
         if candidate.lower() in used_names:
-            candidate = safe_download_name(
+            candidate = stamp_download_name(
                 f"{Path(candidate).stem}-{index:02d}{media.suffix}"
             )
         used_names.add(candidate.lower())

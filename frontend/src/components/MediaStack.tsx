@@ -1,5 +1,9 @@
-import { useCallback, type CSSProperties } from "react";
+import { useCallback } from "react";
 import type { DownloadPart } from "../lib/download";
+
+function hasPreview(item: DownloadPart | undefined): boolean {
+  return Boolean(item && (item.poster || item.blob));
+}
 
 function ArtPreview({ item, controls = false }: { item: DownloadPart; controls?: boolean }) {
   const attach = useCallback(
@@ -21,6 +25,36 @@ function ArtPreview({ item, controls = false }: { item: DownloadPart; controls?:
   return null;
 }
 
+function IdlePhoto() {
+  return (
+    <span className="idle-art idle-photo" aria-hidden="true">
+      <span className="idle-sun" />
+      <span className="idle-hill idle-hill-back" />
+      <span className="idle-hill idle-hill-front" />
+    </span>
+  );
+}
+
+function IdleVideo() {
+  return (
+    <span className="idle-art idle-video" aria-hidden="true">
+      <span className="idle-video-glow" />
+      <span className="play-mark" />
+      <span className="film-track" />
+    </span>
+  );
+}
+
+function IdleMusic() {
+  return (
+    <span className="idle-art idle-music" aria-hidden="true">
+      {[28, 52, 78, 44, 66, 36, 58].map((h, i) => (
+        <i key={i} style={{ height: h + "%" }} />
+      ))}
+    </span>
+  );
+}
+
 type Props = {
   items?: DownloadPart[];
   count?: number;
@@ -30,13 +64,6 @@ type Props = {
   missing?: number[];
   onOpen?: (index: number) => void;
 };
-
-function developValue(busy: boolean | undefined, percent: number | null | undefined, ready: boolean) {
-  if (ready) return 100;
-  if (!busy) return 0;
-  if (percent == null) return 18;
-  return Math.min(100, Math.max(0, percent));
-}
 
 export default function MediaStack({
   items = [],
@@ -51,41 +78,46 @@ export default function MediaStack({
   const audio = first?.type.startsWith("audio/");
   const playable = first?.type.startsWith("video/");
   const picture = first?.type.startsWith("image/");
+  const previewReady = items.some((item) => hasPreview(item));
   const ready = Boolean(!busy && items.length);
-  const developing = Boolean(busy);
-  const indeterminate = Boolean(busy && percent == null);
   const artwork = (
     <>
       <span className="print print-left" data-item={items[1] ? 1 : undefined}>
-        <span className="print-emulsion">{items[1] && <ArtPreview item={items[1]} />}</span>
+        <span className="print-emulsion">
+          {!hasPreview(items[1]) && <IdlePhoto />}
+          {items[1] && <ArtPreview item={items[1]} />}
+        </span>
       </span>
       <span
         className={`print print-right${!items[2] && missing.length ? " print-missing" : ""}`}
         data-item={items[2] ? 2 : undefined}
       >
         <span className="print-emulsion">
-          {items[2] ? (
+          {items[2] && hasPreview(items[2]) ? (
             <ArtPreview item={items[2]} />
           ) : missing.length ? (
             <span className="missing-art">!</span>
-          ) : null}
+          ) : (
+            <IdleMusic />
+          )}
         </span>
       </span>
       <span className={`print print-reel${audio ? " print-audio" : ""}`}>
         <span className="print-emulsion">
+          {!hasPreview(first) && (audio ? <IdleMusic /> : <IdleVideo />)}
           {first && <ArtPreview item={first} />}
-          {audio ? (
+          {audio && hasPreview(first) ? (
             <span className="audio-mark">
               {[15, 35, 58, 32, 72, 44, 22].map((h, i) => (
                 <i key={i} style={{ height: h + "%" }} />
               ))}
             </span>
-          ) : picture ? null : (
+          ) : !audio && !picture && hasPreview(first) ? (
             <span className="play-mark" />
-          )}
+          ) : null}
           {count > 1 && <span className="stack-count">×{count}</span>}
           {busy && percent != null && <span className="art-progress">{Math.round(percent)}%</span>}
-          {!audio && !picture && <span className="film-track" />}
+          {hasPreview(first) && !audio && !picture && <span className="film-track" />}
           {first && !busy && (
             <span className="art-type">
               {audio ? "Audio" : playable ? "Video" : picture ? "Foto" : "Archivo"}
@@ -99,9 +131,8 @@ export default function MediaStack({
   const stackProps = {
     "data-partial": Boolean(partial),
     "data-ready": ready,
-    "data-developing": developing,
-    "data-indeterminate": indeterminate,
-    style: { "--develop": developValue(busy, percent, ready) } as CSSProperties,
+    "data-preview": previewReady,
+    "data-developing": Boolean(busy && !previewReady),
   };
   if (onOpen)
     return (

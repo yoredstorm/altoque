@@ -27,6 +27,7 @@ from app.adapters import canonical_key, platform_name
 from app.client_ip import client_id_from_request
 from app.config import settings
 from app.downloader import DownloadArtifact, DownloadError, DownloadResult
+from app.filenames import stamp_download_name
 from app.jobs import (
     ACTIVE,
     ANALYZING,
@@ -695,7 +696,8 @@ def _enforce_result_limits(result: DownloadResult) -> None:
 
 
 def _zip_result(result: DownloadResult, dest: Path) -> DownloadResult:
-    zip_path = dest / "al-toque-carrusel.zip"
+    zip_name = stamp_download_name("al-toque-carrusel.zip")
+    zip_path = dest / zip_name
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
         for artifact in result.artifacts():
             archive.write(artifact.path, arcname=artifact.filename)
@@ -703,7 +705,7 @@ def _zip_result(result: DownloadResult, dest: Path) -> DownloadResult:
         raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
     return DownloadResult(
         path=zip_path,
-        filename="al-toque-carrusel.zip",
+        filename=zip_name,
         media_type="application/zip",
         partial=result.partial,
         note=result.note,

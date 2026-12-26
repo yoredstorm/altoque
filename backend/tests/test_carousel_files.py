@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import textwrap
 from pathlib import Path
 
-import pytest
 import yt_dlp
 from fastapi.testclient import TestClient
 
@@ -13,6 +13,15 @@ from app import downloader, image_fallback
 from app.main import create_app
 
 INSTAGRAM_URL = "https://www.instagram.com/p/AbCdEf123/"
+STAMPED = re.compile(r"^.+-\d{8}-\d{6}(?:-\d{2})?\.[A-Za-z0-9]+$")
+
+
+def assert_stamped(name: str, prefix: str, suffix: str, index: str | None = None) -> None:
+    assert STAMPED.match(name)
+    assert name.startswith(prefix)
+    assert name.endswith(suffix)
+    if index:
+        assert name.endswith(f"-{index}{suffix}")
 
 
 def test_downloader_returns_loose_files_instead_of_zip(tmp_path: Path, monkeypatch):
@@ -41,11 +50,8 @@ def test_downloader_returns_loose_files_instead_of_zip(tmp_path: Path, monkeypat
     result = downloader.download_media(INSTAGRAM_URL, dest, 1024 * 1024, progress=None)
 
     artifacts = result.artifacts()
-    assert [item.filename for item in artifacts] == [
-        "Carrusel-01.jpg",
-        "Carrusel-02.jpg",
-        "Carrusel-03.jpg",
-    ]
+    for item, index in zip(artifacts, ("01", "02", "03"), strict=True):
+        assert_stamped(item.filename, "Carrusel-", ".jpg", index)
     assert [item.path for item in artifacts] == [
         dest / "a.jpg",
         dest / "b.jpg",
@@ -55,7 +61,7 @@ def test_downloader_returns_loose_files_instead_of_zip(tmp_path: Path, monkeypat
     assert all(item.media_type == "image/jpeg" for item in artifacts)
     assert not list(dest.glob("*.zip"))
     assert result.path == dest / "a.jpg"
-    assert result.filename == "Carrusel-01.jpg"
+    assert_stamped(result.filename, "Carrusel-", ".jpg", "01")
 
 
 def test_image_fallback_returns_loose_files_instead_of_zip(tmp_path: Path, monkeypatch):
@@ -79,10 +85,8 @@ def test_image_fallback_returns_loose_files_instead_of_zip(tmp_path: Path, monke
     result = image_fallback.download_public_images(INSTAGRAM_URL, dest, 1024)
 
     artifacts = result.artifacts()
-    assert [item.filename for item in artifacts] == [
-        "al-toque-01.jpg",
-        "al-toque-02.jpg",
-    ]
+    for item, index in zip(artifacts, ("01", "02"), strict=True):
+        assert_stamped(item.filename, "al-toque-", ".jpg", index)
     assert all(item.path.exists() for item in artifacts)
     assert not list(dest.glob("*.zip"))
     assert result.partial is False
@@ -229,10 +233,9 @@ def test_image_fallback_reports_real_partial_counts(tmp_path: Path, monkeypatch)
     assert result.partial is True
     assert result.files_recovered == 2
     assert result.files_total == 3
-    assert [item.filename for item in result.artifacts()] == [
-        "al-toque-01.jpg",
-        "al-toque-03.jpg",
-    ]
+    recovered = result.artifacts()
+    assert_stamped(recovered[0].filename, "al-toque-", ".jpg", "01")
+    assert_stamped(recovered[1].filename, "al-toque-", ".jpg", "03")
     assert result.missing == [2]
     requested = []
 
