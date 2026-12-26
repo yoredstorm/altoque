@@ -150,7 +150,7 @@ def download_public_images(
     cancel_event: threading.Event | None = None,
     max_items: int = 20,
 ):
-    from app.downloader import DownloadError, DownloadResult, _media_type
+    from app.downloader import DownloadArtifact, DownloadError, DownloadResult, _media_type
 
     dest.mkdir(parents=True, exist_ok=True)
     if cancel_event and cancel_event.is_set():
@@ -207,18 +207,22 @@ def download_public_images(
             note="Recuperacion parcial del carrusel." if partial else None,
         )
 
-    import zipfile
-
-    zip_path = dest / "al-toque-carrusel.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
-        for media in saved:
-            archive.write(media, arcname=media.name)
+    artifacts = [
+        DownloadArtifact(
+            path=media,
+            filename=safe_download_name(f"al-toque-{index:02d}{media.suffix}"),
+            media_type=_media_type(media),
+        )
+        for index, media in enumerate(saved, start=1)
+    ]
+    first = artifacts[0]
     return DownloadResult(
-        path=zip_path,
-        filename="al-toque-carrusel.zip",
-        media_type="application/zip",
+        path=first.path,
+        filename=first.filename,
+        media_type=first.media_type,
         partial=partial,
         note="Recuperacion parcial del carrusel." if partial else None,
+        files=artifacts,
     )
 
 

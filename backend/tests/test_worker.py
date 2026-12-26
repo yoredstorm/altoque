@@ -87,3 +87,32 @@ def test_worker_cli_emits_protocol_error_when_arguments_missing():
     payload = json.loads(completed.stdout.strip())
     assert payload["type"] == "error"
     assert payload["code"] == "DOWNLOAD_FAILED"
+
+
+def test_run_worker_emits_all_carousel_files_in_result(tmp_path: Path, monkeypatch):
+    from app.downloader import DownloadArtifact
+
+    targets = []
+    for index in (1, 2):
+        target = tmp_path / f"foto-{index}.jpg"
+        target.write_bytes(b"img")
+        targets.append(
+            DownloadArtifact(
+                path=target, filename=f"foto-{index}.jpg", media_type="image/jpeg"
+            )
+        )
+
+    def fake_download(url, dest, max_bytes, progress=None, cancel_event=None):
+        return DownloadResult(
+            path=targets[0].path,
+            filename=targets[0].filename,
+            media_type=targets[0].media_type,
+            files=targets,
+        )
+
+    monkeypatch.setattr(worker, "download_media", fake_download)
+    events: list[dict] = []
+    worker.run_worker("https://www.instagram.com/p/AbCdEf123/", tmp_path, 100, events.append)
+    result = events[-1]
+    assert result["type"] == "result"
+    assert [item["filename"] for item in result["files"]] == ["foto-1.jpg", "foto-2.jpg"]

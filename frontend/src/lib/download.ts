@@ -10,12 +10,34 @@ export type DownloadProgress = {
   percent: number | null;
 };
 
+export type DownloadPart = {
+  blob?: Blob;
+  url?: string;
+  filename: string;
+  size: number;
+  type: string;
+};
+
 export type DownloadOutcome = {
   blob?: Blob;
   filename: string;
   size: number;
   type: string;
   savedViaBrowser: boolean;
+  parts?: DownloadPart[];
+  count?: number;
+};
+
+type JobFileInfo = {
+  index: number;
+  filename: string;
+  mediaType: string;
+  size: number;
+};
+
+type JobReady = {
+  size: number | null;
+  files?: JobFileInfo[];
 };
 
 type JobHandle = {
@@ -58,8 +80,8 @@ export async function requestDownloadMany(
 
   try {
     job = await createJob(urls, requestId, signal);
-    const readySize = await watchJob(job, onProgress, signal);
-    return fetchJobFile(job, signal, readySize);
+    const ready = await watchJob(job, onProgress, signal);
+    return fetchJobFile(job, signal, ready);
   } catch (error) {
     if (signal?.aborted) {
       if (job) {
@@ -129,7 +151,7 @@ async function watchJob(
   job: JobHandle,
   onProgress?: (progress: DownloadProgress) => void,
   signal?: AbortSignal,
-): Promise<number | null> {
+): Promise<JobReady> {
   let attempts = 0;
   while (attempts < 4) {
     try {
@@ -141,7 +163,7 @@ async function watchJob(
       attempts += 1;
       const recovered = await recoverJob(job);
       if (recovered.status === "ready") {
-        return recovered.size;
+        return { size: recovered.size, files: recovered.files };
       }
       if (recovered.status === "failed") {
         throw error instanceof Error ? error : new Error("No se pudo descargar.");
@@ -152,14 +174,14 @@ async function watchJob(
       await wait(300 * 2 ** attempts);
     }
   }
-  return null;
+  return { size: null };
 }
 
 async function readEventStream(
   job: JobHandle,
   onProgress?: (progress: DownloadProgress) => void,
   signal?: AbortSignal,
-): Promise<number | null> {
+): Promise<JobReady> {
   const response = await fetch(
     apiUrl(`/api/jobs/${job.id}/events?token=${encodeURIComponent(job.token)}`),
     { signal },
@@ -186,27 +208,32 @@ async function readEventStream(
         message: string;
         percent: number | null;
         size?: number | null;
+        files?: JobFileInfo[];
       };
       onProgress?.({ message: payload.message, percent: payload.percent });
       if (TERMINAL_BAD.has(payload.status)) {
         throw new Error(payload.message || "No se pudo descargar.");
       }
       if (TERMINAL_OK.has(payload.status)) {
-        return payload.size ?? null;
+        return { size: payload.size ?? null, files: payload.files };
       }
     }
   }
 
   const recovered = await recoverJob(job);
   if (recovered.status === "ready") {
-    return recovered.size;
+    return { size: recovered.size, files: recovered.files };
   }
   throw new Error("Se perdio el seguimiento de la descarga.");
 }
 
 async function recoverJob(
   job: JobHandle,
-): Promise<{ status: "ready" | "failed" | "active"; size: number | null }> {
+): Promise<{
+  status: "ready" | "failed" | "active";
+  size: number | null;
+  files?: JobFileInfo[];
+}> {
   try {
     const response = await fetch(
       apiUrl(`/api/jobs/${job.id}?token=${encodeURIComponent(job.token)}`),
@@ -214,9 +241,14 @@ async function recoverJob(
     if (!response.ok) {
       return { status: "failed", size: null };
     }
-    const payload = (await response.json()) as { status: string; message?: string; size?: number | null };
+    const payload = (await response.json()) as {
+      status: string;
+      message?: string;
+      size?: number | null;
+      files?: JobFileInfo[];
+    };
     if (TERMINAL_OK.has(payload.status)) {
-      return { status: "ready", size: payload.size ?? null };
+      return { status: "ready", size: payload.size ?? null, files: payload.files };
     }
     if (TERMINAL_BAD.has(payload.status)) {
       throw new Error(payload.message || "No se pudo descargar.");
@@ -233,9 +265,15 @@ async function recoverJob(
 async function fetchJobFile(
   job: JobHandle,
   signal?: AbortSignal,
-  knownSize?: number | null,
+  ready?: JobReady,
 ): Promise<DownloadOutcome> {
+  const files = ready?.files;
+  if (files && files.length > 1) {
+    return fetchJobParts(job, files, signal);
+  }
+
   const fileUrl = apiUrl(`/api/jobs/${job.id}/file?token=${encodeURIComponent(job.token)}`);
+  const knownSize = ready?.size ?? null;
   if (knownSize != null && knownSize > BLOB_LIMIT) {
     triggerUrlDownload(fileUrl);
     return {
@@ -251,6 +289,47 @@ async function fetchJobFile(
     throw new Error(await readError(fileResponse));
   }
   return toOutcome(fileResponse);
+}
+
+async function fetchJobParts(
+  job: JobHandle,
+  files: JobFileInfo[],
+  signal?: AbortSignal,
+): Promise<DownloadOutcome> {
+  const parts: DownloadPart[] = [];
+  let totalSize = 0;
+  let directCount = 0;
+  for (const file of files) {
+    const url = apiUrl(
+      `/api/jobs/${job.id}/files/${file.index}?token=${encodeURIComponent(job.token)}`,
+    );
+    const type = file.mediaType || "application/octet-stream";
+    if (file.size > BLOB_LIMIT) {
+      parts.push({ url, filename: file.filename, size: file.size, type });
+      directCount += 1;
+    } else {
+      const response = await fetch(url, { signal });
+      if (!response.ok) {
+        throw new Error(await readError(response));
+      }
+      const blob = await response.blob();
+      parts.push({
+        blob,
+        filename: file.filename,
+        size: blob.size,
+        type: blob.type || type,
+      });
+    }
+    totalSize += parts[parts.length - 1].size;
+  }
+  return {
+    filename: `${files.length} archivos`,
+    size: totalSize,
+    type: "application/octet-stream",
+    savedViaBrowser: directCount > 0,
+    parts,
+    count: files.length,
+  };
 }
 
 async function toOutcome(response: Response): Promise<DownloadOutcome> {
@@ -309,7 +388,7 @@ export function triggerBrowserDownload(blob: Blob, filename: string): void {
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(objectUrl);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 export function triggerUrlDownload(url: string): void {

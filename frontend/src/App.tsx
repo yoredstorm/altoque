@@ -6,6 +6,8 @@ import {
   requestDownloadMany,
   shareDownloadedFile,
   triggerBrowserDownload,
+  triggerUrlDownload,
+  type DownloadPart,
 } from "./lib/download";
 import { extractUrlsFromText } from "./lib/extractUrl";
 import { detectPlatform, formatSuccessMessage } from "./lib/feedback";
@@ -37,6 +39,17 @@ function rememberUrls(urls: string[]) {
   const next = seenUrls();
   urls.forEach((url) => next.add(url));
   sessionStorage.setItem(SEEN_KEY, JSON.stringify([...next]));
+}
+
+async function triggerDownloadParts(parts: DownloadPart[]): Promise<void> {
+  for (const part of parts) {
+    if (part.blob) {
+      triggerBrowserDownload(part.blob, part.filename);
+    } else if (part.url) {
+      triggerUrlDownload(part.url);
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 120));
+  }
 }
 
 export default function App() {
@@ -167,6 +180,24 @@ export default function App() {
         },
         controller.signal,
       );
+      if (file.parts && file.parts.length > 0) {
+        await triggerDownloadParts(file.parts);
+        setLastFile(null);
+        rememberUrls(target);
+        setStatus("success");
+        setPercent(100);
+        setMessage(
+          file.savedViaBrowser
+            ? `Descarga iniciada: ${file.parts.length} archivos. Revisa las descargas del navegador.`
+            : formatSuccessMessage({
+                platform: target.length > 1 ? `${target.length} enlaces` : detectPlatform(target[0]),
+                filename: `${file.parts.length} archivos`,
+                size: file.size,
+              }),
+        );
+        vibrateSuccess();
+        return;
+      }
       if (file.blob && !file.savedViaBrowser) {
         triggerBrowserDownload(file.blob, file.filename);
         setLastFile({ blob: file.blob, filename: file.filename });

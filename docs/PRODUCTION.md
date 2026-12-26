@@ -43,7 +43,8 @@ La version auditada ya tenia una pantalla unica, jobs, SSE, yt-dlp, fallback de 
 5. El selector prefiere MP4 H.264/AAC de un solo archivo. Si hace falta convertir, ffmpeg usa un perfil de bajo consumo (1 hilo de decoder y encoder, sin lookahead, 1080p maximo) y el worker se limita por RSS.
 6. El worker se mata completo al cancelar o vencer el timeout; la API no acumula hilos huerfanos ni memoria de yt-dlp.
 7. SSE entrega etapas reales, incluida la conversion. Si no hay tamano total, el porcentaje puede ir vacio.
-8. El archivo se entrega con token. Los archivos grandes no se cargan enteros en memoria del navegador.
+8. Los carruseles no se empaquetan en ZIP: el job expone `files` y el frontend descarga cada imagen suelta por `/api/jobs/{id}/files/{index}`. El endpoint legado `/api/download` conserva el ZIP solo como compatibilidad.
+9. El archivo se entrega con token. Los archivos grandes no se cargan enteros en memoria del navegador; los carruseles se limpian al servirse todos o al expirar el job.
 
 Limitacion: una sola instancia. El almacen de jobs es memoria local.
 

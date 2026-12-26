@@ -25,7 +25,7 @@ from starlette.background import BackgroundTask
 from app.adapters import canonical_key, platform_name
 from app.client_ip import client_id_from_request
 from app.config import settings
-from app.downloader import DownloadError, DownloadResult
+from app.downloader import DownloadArtifact, DownloadError, DownloadResult
 from app.jobs import (
     ACTIVE,
     ANALYZING,
@@ -269,18 +269,37 @@ def create_app(
                 raise last_error
 
         if len(results) == 1:
-            _enforce_result_limits(results[0])
-            return results[0]
-
-        if job:
-            await _set_status(job, PACKAGING, "Empaquetando lote...", 94)
-        zip_path = work_dir / "al-toque-lote.zip"
-        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
-            for index, result in enumerate(results, start=1):
-                archive.write(result.path, arcname=f"{index:02d}-{result.filename}")
-        packed = DownloadResult(path=zip_path, filename="al-toque-lote.zip", media_type="application/zip")
-        _enforce_result_limits(packed)
-        return packed
+            final = results[0]
+        else:
+            artifacts: list[DownloadArtifact] = []
+            used_names: set[str] = set()
+            for result in results:
+                for artifact in result.artifacts():
+                    filename = artifact.filename
+                    if filename.lower() in used_names:
+                        filename = f"{len(artifacts) + 1:02d}-{filename}"
+                    used_names.add(filename.lower())
+                    artifacts.append(
+                        DownloadArtifact(
+                            path=artifact.path,
+                            filename=filename,
+                            media_type=artifact.media_type,
+                        )
+                    )
+            first = artifacts[0]
+            final = DownloadResult(
+                path=first.path,
+                filename=first.filename,
+                media_type=first.media_type,
+                partial=any(item.partial for item in results),
+                note=next(
+                    (item.note for item in results if item.partial and item.note),
+                    None,
+                ),
+                files=artifacts,
+            )
+        _enforce_result_limits(final)
+        return final
 
     @app.post("/api/download")
     @limiter.limit(limit)
@@ -331,6 +350,8 @@ def create_app(
         async def _release() -> None:
             _cleanup(job_dir)
 
+        if len(result.artifacts()) > 1:
+            result = _zip_result(result, job_dir)
         size = result.path.stat().st_size if result.path.exists() else 0
         logger.info("download.ready ref=%s bytes=%d", shadow.id, size)
         return FileResponse(
@@ -384,15 +405,22 @@ def create_app(
                     job.content_type = job.result.media_type
                 job.status = READY
                 job.percent = 100
-                job.message = job.message if job.result and job.result.partial else "Archivo listo."
+                artifacts = job.result.artifacts() if job.result else []
+                if job.result and job.result.partial:
+                    job.message = job.result.note or "Recuperacion parcial."
+                elif len(artifacts) > 1:
+                    job.message = f"{len(artifacts)} archivos listos."
+                else:
+                    job.message = "Archivo listo."
                 job.finished_at = time.time()
-                size = job.result.path.stat().st_size if job.result and job.result.path.exists() else 0
+                size = job.result.total_size() if job.result else 0
                 metrics.mark_completed(job.platform, size)
                 logger.info(
-                    "job.ready job=%s platform=%s bytes=%d elapsed_s=%.1f",
+                    "job.ready job=%s platform=%s bytes=%d files=%d elapsed_s=%.1f",
                     job.id,
                     job.platform,
                     size,
+                    len(artifacts),
                     job.finished_at - job.started_at,
                 )
             except DownloadError as exc:
@@ -495,8 +523,13 @@ def create_app(
         job = _authorized_job(jobs, job_id, token)
         if job.status != READY or not job.result:
             return _error("DOWNLOAD_FAILED", "El archivo ya no esta disponible.")
-
-        size = job.result.path.stat().st_size if job.result.path.exists() else 0
+        artifacts = job.result.artifacts()
+        if len(artifacts) != 1:
+            return _error("DOWNLOAD_FAILED", "Este trabajo tiene varios archivos.")
+        artifact = artifacts[0]
+        if not artifact.path.exists():
+            return _error("DOWNLOAD_FAILED", "El archivo ya no esta disponible.")
+        size = artifact.path.stat().st_size
 
         async def _release() -> None:
             if job.work_dir:
@@ -504,10 +537,38 @@ def create_app(
             job.result = None
 
         return FileResponse(
-            path=job.result.path,
-            filename=job.result.filename,
-            media_type=job.result.media_type,
+            path=artifact.path,
+            filename=artifact.filename,
+            media_type=artifact.media_type,
             background=BackgroundTask(_release),
+            headers={"Cache-Control": "no-store", "X-AlToque-Size": str(size)},
+        )
+
+    @app.get("/api/jobs/{job_id}/files/{index}")
+    async def job_file_part(job_id: str, index: int, token: str):
+        job = _authorized_job(jobs, job_id, token)
+        if job.status != READY or not job.result:
+            return _error("DOWNLOAD_FAILED", "El archivo ya no esta disponible.")
+        artifacts = job.result.artifacts()
+        if index < 1 or index > len(artifacts):
+            return _error("DOWNLOAD_FAILED", "El archivo ya no esta disponible.")
+        artifact = artifacts[index - 1]
+        if not artifact.path.exists():
+            return _error("DOWNLOAD_FAILED", "El archivo ya no esta disponible.")
+        size = artifact.path.stat().st_size
+
+        async def _release_part() -> None:
+            job.served_files.add(index)
+            if len(job.served_files) >= len(artifacts):
+                if job.work_dir:
+                    _cleanup(job.work_dir)
+                job.result = None
+
+        return FileResponse(
+            path=artifact.path,
+            filename=artifact.filename,
+            media_type=artifact.media_type,
+            background=BackgroundTask(_release_part),
             headers={"Cache-Control": "no-store", "X-AlToque-Size": str(size)},
         )
 
@@ -575,10 +636,26 @@ def _fail_job(job: Job, code: str, message: str) -> None:
 
 
 def _enforce_result_limits(result: DownloadResult) -> None:
-    size = result.path.stat().st_size if result.path.exists() else 0
+    size = result.total_size()
     limit = settings.max_zip_bytes if result.media_type == "application/zip" else settings.max_job_bytes
     if size > limit:
         raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
+
+
+def _zip_result(result: DownloadResult, dest: Path) -> DownloadResult:
+    zip_path = dest / "al-toque-carrusel.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
+        for artifact in result.artifacts():
+            archive.write(artifact.path, arcname=artifact.filename)
+    if zip_path.stat().st_size > settings.max_zip_bytes:
+        raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
+    return DownloadResult(
+        path=zip_path,
+        filename="al-toque-carrusel.zip",
+        media_type="application/zip",
+        partial=result.partial,
+        note=result.note,
+    )
 
 
 def _aggregate(done: int, total: int, floor: int) -> int:

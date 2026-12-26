@@ -37,6 +37,7 @@ class Job:
     percent: int | None = 0
     error_code: str | None = None
     result: DownloadResult | None = None
+    served_files: set[int] = field(default_factory=set)
     work_dir: Path | None = None
     platform: str | None = None
     content_type: str | None = None
@@ -69,9 +70,24 @@ class Job:
         if self.error_code:
             payload["error"] = self.error_code
         if self.result:
+            artifacts = self.result.artifacts()
+            sizes = [
+                artifact.path.stat().st_size if artifact.path.exists() else 0
+                for artifact in artifacts
+            ]
             payload["filename"] = self.result.filename
             payload["mediaType"] = self.result.media_type
-            payload["size"] = self.result.path.stat().st_size if self.result.path.exists() else None
+            payload["size"] = sum(sizes)
+            if len(artifacts) > 1:
+                payload["files"] = [
+                    {
+                        "index": index,
+                        "filename": artifact.filename,
+                        "mediaType": artifact.media_type,
+                        "size": sizes[index - 1],
+                    }
+                    for index, artifact in enumerate(artifacts, start=1)
+                ]
         return payload
 
     def matches_token(self, token: str | None) -> bool:

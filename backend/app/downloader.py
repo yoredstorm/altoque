@@ -3,9 +3,8 @@ from __future__ import annotations
 import logging
 import mimetypes
 import threading
-import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.config import settings
@@ -70,12 +69,32 @@ class DownloadError(Exception):
 
 
 @dataclass
+class DownloadArtifact:
+    path: Path
+    filename: str
+    media_type: str
+
+
+@dataclass
 class DownloadResult:
     path: Path
     filename: str
     media_type: str
     partial: bool = False
     note: str | None = None
+    files: list[DownloadArtifact] = field(default_factory=list)
+
+    def artifacts(self) -> list[DownloadArtifact]:
+        if self.files:
+            return self.files
+        return [DownloadArtifact(self.path, self.filename, self.media_type)]
+
+    def total_size(self) -> int:
+        return sum(
+            artifact.path.stat().st_size
+            for artifact in self.artifacts()
+            if artifact.path.exists()
+        )
 
 
 def download_media(
@@ -183,31 +202,39 @@ def download_media(
             media_type=_media_type(media),
         )
 
-    report("Empaquetando carrusel...", 94)
-    zip_path = dest / "al-toque-carrusel.zip"
-    used_names: set[str] = set()
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as archive:
-        for index, media in enumerate(files, start=1):
-            arcname = media.name
-            if arcname in used_names:
-                arcname = f"{index:02d}-{media.name}"
-            used_names.add(arcname)
-            archive.write(media, arcname=arcname)
-    for media in files:
-        media.unlink(missing_ok=True)
-
-    if zip_path.stat().st_size > max_bytes:
-        raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
-
-    zip_name = safe_download_name(f"{title}.zip" if title else "al-toque-carrusel.zip")
-    if not zip_name.endswith(".zip"):
-        zip_name = f"{zip_name}.zip"
-    report("Archivo listo.", 96)
+    artifacts = _build_multi_artifacts(files, title)
+    report("Archivos listos.", 96)
+    first = artifacts[0]
     return DownloadResult(
-        path=zip_path,
-        filename=zip_name,
-        media_type="application/zip",
+        path=first.path,
+        filename=first.filename,
+        media_type=first.media_type,
+        files=artifacts,
     )
+
+
+def _build_multi_artifacts(files: list[Path], title: str) -> list[DownloadArtifact]:
+    title_stem = Path(title).stem if title else ""
+    artifacts: list[DownloadArtifact] = []
+    used_names: set[str] = set()
+    for index, media in enumerate(files, start=1):
+        stem = f"{title_stem}-{index:02d}" if title_stem else media.stem
+        candidate = safe_download_name(f"{stem}{media.suffix}")
+        if Path(candidate).suffix.lower() != media.suffix.lower():
+            candidate = f"{candidate}{media.suffix}"
+        if candidate.lower() in used_names:
+            candidate = safe_download_name(
+                f"{Path(candidate).stem}-{index:02d}{media.suffix}"
+            )
+        used_names.add(candidate.lower())
+        artifacts.append(
+            DownloadArtifact(
+                path=media,
+                filename=candidate,
+                media_type=_media_type(media),
+            )
+        )
+    return artifacts
 
 
 def _ensure_compatible(

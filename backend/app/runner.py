@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from app.downloader import DownloadError, DownloadResult
+from app.downloader import DownloadArtifact, DownloadError, DownloadResult
 from app.memory import process_tree_rss_mb
 
 logger = logging.getLogger("altoque.runner")
@@ -208,23 +208,57 @@ def _parse_payload(line: bytes) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _validated_path(raw_path: object, root: Path) -> Path:
+    try:
+        path = Path(str(raw_path or "")).resolve()
+    except (OSError, ValueError) as exc:
+        raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.") from exc
+    if not path.is_relative_to(root) or not path.is_file():
+        raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
+    return path
+
+
 def _result_from_payload(payload: dict, dest: Path) -> DownloadResult:
     try:
         root = dest.resolve()
-        result_path = Path(str(payload.get("path") or "")).resolve()
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
         raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.") from exc
-    if not result_path.is_relative_to(root) or not result_path.is_file():
-        raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
+    partial = bool(payload.get("partial"))
+    note = payload.get("note")
+    note_text = str(note) if note is not None else None
+    raw_files = payload.get("files")
+    if isinstance(raw_files, list) and raw_files:
+        artifacts: list[DownloadArtifact] = []
+        for item in raw_files:
+            if not isinstance(item, dict):
+                raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
+            path = _validated_path(item.get("path"), root)
+            artifacts.append(
+                DownloadArtifact(
+                    path=path,
+                    filename=str(item.get("filename") or path.name),
+                    media_type=str(item.get("media_type") or "application/octet-stream"),
+                )
+            )
+        first = artifacts[0]
+        return DownloadResult(
+            path=first.path,
+            filename=first.filename,
+            media_type=first.media_type,
+            partial=partial,
+            note=note_text,
+            files=artifacts if len(artifacts) > 1 else [],
+        )
+
+    result_path = _validated_path(payload.get("path"), root)
     filename = str(payload.get("filename") or result_path.name)
     media_type = str(payload.get("media_type") or "application/octet-stream")
-    note = payload.get("note")
     return DownloadResult(
         path=result_path,
         filename=filename,
         media_type=media_type,
-        partial=bool(payload.get("partial")),
-        note=str(note) if note is not None else None,
+        partial=partial,
+        note=note_text,
     )
 
 

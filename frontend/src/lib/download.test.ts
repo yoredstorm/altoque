@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { requestDownloadMany } from "./download";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function sseResponse(events: unknown[]) {
+  const encoder = new TextEncoder();
+  const payload = events
+    .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+    .join("");
+  return {
+    ok: true,
+    body: {
+      getReader() {
+        let sent = false;
+        return {
+          async read() {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: encoder.encode(payload) };
+          },
+        };
+      },
+    },
+  };
+}
+
+describe("requestDownloadMany carousel", () => {
+  it("returns every carousel image as a separate part", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === "/api/jobs") {
+        return { ok: true, json: async () => ({ id: "job1", token: "tok1" }) };
+      }
+      if (url.includes("/events")) {
+        return sseResponse([
+          { status: "DOWNLOADING", message: "Descargando...", percent: 50 },
+          {
+            status: "READY",
+            message: "Archivos listos.",
+            percent: 100,
+            files: [
+              { index: 1, filename: "foto-1.jpg", mediaType: "image/jpeg", size: 3 },
+              { index: 2, filename: "foto-2.jpg", mediaType: "image/jpeg", size: 3 },
+            ],
+          },
+        ]);
+      }
+      if (url.includes("/files/1")) {
+        return {
+          ok: true,
+          headers: new Headers({ "content-type": "image/jpeg" }),
+          blob: async () => new Blob(["uno"], { type: "image/jpeg" }),
+        };
+      }
+      if (url.includes("/files/2")) {
+        return {
+          ok: true,
+          headers: new Headers({ "content-type": "image/jpeg" }),
+          blob: async () => new Blob(["dos"], { type: "image/jpeg" }),
+        };
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outcome = await requestDownloadMany([
+      "https://www.instagram.com/p/AbCdEf123/",
+    ]);
+
+    expect(outcome.count).toBe(2);
+    expect(outcome.parts?.map((part) => part.filename)).toEqual([
+      "foto-1.jpg",
+      "foto-2.jpg",
+    ]);
+    expect(outcome.parts?.every((part) => part.blob instanceof Blob)).toBe(true);
+    expect(calls.some((url) => url.includes("/files/1?token=tok1"))).toBe(true);
+    expect(calls.some((url) => url.includes("/files/2?token=tok1"))).toBe(true);
+  });
+
+  it("recovers the carousel file list from the recovered job status", async () => {
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url === "/api/jobs") {
+        return { ok: true, json: async () => ({ id: "job2", token: "tok2" }) };
+      }
+      if (url.includes("/events")) {
+        return { ok: false, body: null };
+      }
+      if (url.includes("/api/jobs/job2?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            status: "READY",
+            size: 6,
+            files: [
+              { index: 1, filename: "a.jpg", mediaType: "image/jpeg", size: 3 },
+              { index: 2, filename: "b.jpg", mediaType: "image/jpeg", size: 3 },
+            ],
+          }),
+        };
+      }
+      if (url.includes("/files/")) {
+        return {
+          ok: true,
+          headers: new Headers({ "content-type": "image/jpeg" }),
+          blob: async () => new Blob(["abc"], { type: "image/jpeg" }),
+        };
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outcome = await requestDownloadMany([
+      "https://www.instagram.com/p/AbCdEf123/",
+    ]);
+
+    expect(outcome.parts?.map((part) => part.filename)).toEqual(["a.jpg", "b.jpg"]);
+    expect(outcome.count).toBe(2);
+  });
+});
