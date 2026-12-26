@@ -24,7 +24,7 @@ from slowapi.errors import RateLimitExceeded
 from starlette.background import BackgroundTask
 
 from app.adapters import canonical_key, platform_name
-from app.client_ip import client_id_from_request
+from app.client_ip import browser_id_from_request, client_id_from_request
 from app.config import settings
 from app.downloader import DownloadArtifact, DownloadError, DownloadResult
 from app.filenames import stamp_download_name
@@ -120,7 +120,7 @@ def create_app(
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "Idempotency-Key"],
+        allow_headers=["Content-Type", "Idempotency-Key", "X-AlToque-Client"],
         expose_headers=["Content-Disposition", "Content-Length", "X-AlToque-Size"],
     )
 
@@ -317,13 +317,13 @@ def create_app(
     @limiter.limit(limit)
     async def download(request: Request, payload: DownloadRequest):
         urls = resolve_urls(payload)
-        client_id = client_id_from_request(request)
-        await _assert_capacity(jobs, client_id)
+        client_ip = client_id_from_request(request)
+        await _assert_capacity(jobs, client_ip, client_ip)
 
         job_dir = root / uuid.uuid4().hex
         job_dir.mkdir(parents=True, exist_ok=True)
         cancel_event = threading.Event()
-        shadow = Job(id=job_dir.name, urls=urls, token="", request_id=job_dir.name, client_id=client_id)
+        shadow = Job(id=job_dir.name, urls=urls, token="", request_id=job_dir.name, client_id=client_ip, client_ip=client_ip)
         shadow.cancel_event = cancel_event
         logger.info(
             "download.start ref=%s platform=%s urls=%d",
@@ -383,19 +383,29 @@ def create_app(
         preview: bool = False,
     ):
         urls = resolve_urls(payload)
-        client_id = client_id_from_request(request)
+        client_ip = client_id_from_request(request)
+        browser_id = browser_id_from_request(request, payload.browser_id)
+        client_id = browser_id or client_ip
         if payload.retry_indices and (len(urls) != 1 or payload.mode != "auto"):
             raise DownloadError("INVALID_URL", "Solo se puede recuperar un carrusel por vez.")
         request_id = payload.request_id or idempotency_key or uuid.uuid4().hex
-        await _assert_capacity(jobs, client_id, request_id)
+        await _assert_capacity(jobs, client_id, client_ip, request_id, bool(browser_id))
 
-        job, created = await jobs.create(urls, request_id, client_id, settings.job_ttl_seconds)
+        job, created = await jobs.create(
+            urls,
+            request_id,
+            client_id,
+            settings.queued_ttl_seconds,
+            client_ip=client_ip,
+        )
         if not created:
             return {"id": job.id, "token": job.token, "reused": True}
 
         job.handoff = payload.handoff
         job.work_dir = root / job.id
         job.work_dir.mkdir(parents=True, exist_ok=True)
+        jobs.refresh_queue_positions()
+        await jobs.publish(job, force=True)
         metrics.mark_started()
         logger.info(
             "job.created job=%s platform=%s urls=%d",
@@ -405,11 +415,15 @@ def create_app(
         )
 
         async def runner() -> None:
-            job.started_at = time.time()
             try:
                 async with global_slots:
                     if job.cancel_event.is_set():
                         raise DownloadError("CANCELLED", "La descarga se cancelo.")
+                    job.started_at = time.time()
+                    job.expires_at = job.started_at + settings.job_ttl_seconds
+                    job.queue_position = None
+                    jobs.refresh_queue_positions()
+                    await _publish_queue()
                     job.result = await asyncio.wait_for(
                         run_download(urls, job.work_dir, job, payload),
                         timeout=settings.job_timeout_seconds,
@@ -443,7 +457,7 @@ def create_app(
                     job.platform,
                     size,
                     len(artifacts),
-                    job.finished_at - job.started_at,
+                    job.finished_at - (job.started_at or job.created_at),
                 )
             except DownloadError as exc:
                 logger.error(
@@ -452,7 +466,7 @@ def create_app(
                     job.platform,
                     exc.code,
                     exc.message,
-                    time.time() - job.started_at,
+                    time.time() - (job.started_at or job.created_at),
                 )
                 _fail_job(job, exc.code, exc.message)
             except UrlGuardError as exc:
@@ -478,7 +492,9 @@ def create_app(
                 _fail_job(job, "DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
             if job.status != READY and job.work_dir:
                 _cleanup(job.work_dir)
+            jobs.refresh_queue_positions()
             await jobs.publish(job, force=True)
+            await _publish_queue()
 
         asyncio.create_task(runner())
         return {"id": job.id, "token": job.token, "reused": False}
@@ -534,10 +550,13 @@ def create_app(
         job.message = "Descarga cancelada."
         job.error_code = "CANCELLED"
         job.finished_at = time.time()
+        job.queue_position = None
         metrics.mark_cancelled()
         logger.info("job.cancel job=%s", job.id)
         # The runner kills the worker process and removes the work dir after it exits.
+        jobs.refresh_queue_positions()
         await jobs.publish(job, force=True)
+        await _publish_queue()
         return job.snapshot()
 
     @app.post("/api/jobs/{job_id}/transfer")
@@ -625,6 +644,10 @@ def create_app(
             headers={"Cache-Control": "no-store", "X-AlToque-Size": str(size)},
         )
 
+    async def _publish_queue() -> None:
+        for queued in jobs.refresh_queue_positions():
+            await jobs.publish(queued, force=True)
+
     async def _set_status(job: Job, status: str, message: str, percent: int | None) -> None:
         if job.status == CANCELLED:
             raise DownloadError("CANCELLED", "La descarga se cancelo.")
@@ -651,7 +674,13 @@ def create_app(
     return app
 
 
-async def _assert_capacity(jobs: JobStore, client_id: str, request_id: str | None = None) -> None:
+async def _assert_capacity(
+    jobs: JobStore,
+    client_id: str,
+    client_ip: str,
+    request_id: str | None = None,
+    browser_scoped: bool = False,
+) -> None:
     if request_id:
         existing = None
         # Reused idempotent jobs skip capacity checks.
@@ -661,8 +690,11 @@ async def _assert_capacity(jobs: JobStore, client_id: str, request_id: str | Non
                 break
         if existing:
             return
-    if jobs.client_active_count(client_id) >= settings.max_jobs_per_client:
+    client_limit = settings.max_jobs_per_client if browser_scoped else settings.max_jobs_per_ip
+    if jobs.client_active_count(client_id) >= client_limit:
         raise DownloadError("BUSY", "Ya hay una descarga en curso.")
+    if jobs.ip_active_count(client_ip) >= settings.max_jobs_per_ip:
+        raise DownloadError("BUSY", "Hay demasiadas descargas en espera.")
     if jobs.active_count() >= settings.max_concurrent_jobs + settings.max_queued_jobs:
         raise DownloadError("BUSY", "Hay demasiadas descargas en espera.")
     if jobs.queued_count() >= settings.max_queued_jobs:
@@ -685,6 +717,7 @@ def _fail_job(job: Job, code: str, message: str) -> None:
     job.error_code = code
     job.message = message
     job.finished_at = time.time()
+    job.queue_position = None
     metrics.mark_failed(job.platform, code)
 
 
@@ -723,7 +756,7 @@ def _aggregate(done: int, total: int, floor: int) -> int:
 async def _sweep_jobs(jobs: JobStore, root: Path) -> None:
     while True:
         await asyncio.sleep(30)
-        expired = await jobs.expire_stale(settings.job_ttl_seconds)
+        expired = await jobs.expire_stale(settings.job_ttl_seconds, settings.queued_ttl_seconds)
         for job in expired:
             if job.work_dir:
                 _cleanup(job.work_dir)

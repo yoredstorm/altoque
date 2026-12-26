@@ -2,6 +2,7 @@ export function labelForJobStatus(
   status: string | undefined,
   percent: number | null,
   fallback = "Descargando…",
+  queuePosition?: number | null,
 ): string {
   if (fallback.startsWith("Detectando") || fallback.startsWith("Reintentando")) {
     return fallback.startsWith("Reintentando") ? "Reintentando…" : "Detectando publicación…";
@@ -9,7 +10,7 @@ export function labelForJobStatus(
 
   switch (status) {
     case "QUEUED":
-      return "En espera…";
+      return queuePosition && queuePosition > 0 ? `En espera · ${queuePosition}.º` : "En espera…";
     case "ANALYZING":
       return "Detectando publicación…";
     case "DOWNLOADING":

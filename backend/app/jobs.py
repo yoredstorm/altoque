@@ -32,6 +32,8 @@ class Job:
     token: str
     request_id: str
     client_id: str
+    client_ip: str = ""
+    queue_position: int | None = None
     status: str = QUEUED
     message: str = "En cola..."
     percent: int | None = 0
@@ -71,6 +73,8 @@ class Job:
             "platform": self.platform,
             "contentType": self.content_type,
         }
+        if self.status == QUEUED and self.queue_position:
+            payload["queuePosition"] = self.queue_position
         if self.error_code:
             payload["error"] = self.error_code
         if self.result:
@@ -128,6 +132,7 @@ class JobStore:
         request_id: str,
         client_id: str,
         ttl_seconds: int,
+        client_ip: str = "",
     ) -> tuple[Job, bool]:
         async with self._lock:
             existing_id = self._idempotency.get(request_id)
@@ -142,6 +147,7 @@ class JobStore:
                 token=secrets.token_urlsafe(24),
                 request_id=request_id,
                 client_id=client_id,
+                client_ip=client_ip or client_id,
                 expires_at=time.time() + ttl_seconds,
             )
             self._jobs[job.id] = job
@@ -164,6 +170,29 @@ class JobStore:
             if job.client_id == client_id and job.status in ACTIVE
         )
 
+    def ip_active_count(self, client_ip: str) -> int:
+        return sum(
+            1
+            for job in self._jobs.values()
+            if job.client_ip == client_ip and job.status in ACTIVE
+        )
+
+    def refresh_queue_positions(self) -> list[Job]:
+        queued = sorted(
+            (job for job in self._jobs.values() if job.status == QUEUED),
+            key=lambda job: job.created_at,
+        )
+        changed: list[Job] = []
+        for index, job in enumerate(queued, start=1):
+            if job.queue_position != index:
+                job.queue_position = index
+                changed.append(job)
+        for job in self._jobs.values():
+            if job.status != QUEUED and job.queue_position is not None:
+                job.queue_position = None
+                changed.append(job)
+        return changed
+
     async def publish(self, job: Job, force: bool = False) -> None:
         now = time.time()
         if not force and now - job.last_publish_at < 0.2 and job.status not in TERMINAL:
@@ -184,12 +213,16 @@ class JobStore:
             return
         asyncio.run_coroutine_threadsafe(self.publish(job, force=force), loop)
 
-    async def expire_stale(self, ttl_seconds: int) -> list[Job]:
+    async def expire_stale(self, ttl_seconds: int, queued_ttl_seconds: int | None = None) -> list[Job]:
         now = time.time()
         expired: list[Job] = []
+        queue_ttl = queued_ttl_seconds if queued_ttl_seconds is not None else ttl_seconds
         async with self._lock:
             for job in list(self._jobs.values()):
-                deadline = job.expires_at or (job.created_at + ttl_seconds)
+                if job.status == QUEUED:
+                    deadline = job.created_at + queue_ttl
+                else:
+                    deadline = job.expires_at or (job.created_at + ttl_seconds)
                 if job.status in TERMINAL and now > deadline:
                     job.status = EXPIRED
                     job.message = "La descarga expiro."

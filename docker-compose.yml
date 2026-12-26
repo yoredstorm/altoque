@@ -9,6 +9,9 @@ services:
       TRUST_PROXY: "true"
       MAX_CONCURRENT_JOBS: "1"
       MAX_JOBS_PER_CLIENT: "1"
+      MAX_JOBS_PER_IP: "12"
+      MAX_QUEUED_JOBS: "12"
+      QUEUED_TTL_SECONDS: "1800"
       JOB_TTL_SECONDS: "600"
     expose:
       - "8000"

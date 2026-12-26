@@ -1,4 +1,5 @@
 import { apiUrl } from "./api";
+import { browserClientId } from "./clientId";
 
 export type ApiError = {
   error: string;
@@ -15,6 +16,7 @@ export type DownloadProgress = {
   filesTotal?: number;
   missing?: number[];
   partial?: boolean;
+  queuePosition?: number;
 };
 
 export type DownloadPart = {
@@ -76,6 +78,7 @@ type JobSnapshot = {
   filesTotal?: number;
   missing?: number[];
   partial?: boolean;
+  queuePosition?: number;
 };
 
 export type JobHandle = {
@@ -174,10 +177,12 @@ async function createJob(
     headers: {
       "Content-Type": "application/json",
       "Idempotency-Key": requestId,
+      "X-AlToque-Client": browserClientId(),
     },
     body: JSON.stringify({
       ...(urls.length === 1 ? { url: urls[0] } : { urls }),
       request_id: requestId,
+      browser_id: browserClientId(),
       mode: options.mode ?? "auto",
       retry_indices: options.retry,
       handoff: options.handoff,
@@ -436,6 +441,7 @@ function progressFromSnapshot(payload: JobSnapshot): DownloadProgress {
     filesTotal: payload.filesTotal,
     missing: payload.missing,
     partial: payload.partial,
+    queuePosition: payload.queuePosition,
   };
 }
 

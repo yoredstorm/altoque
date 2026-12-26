@@ -10,6 +10,7 @@ import {
 describe("labelForJobStatus", () => {
   it("maps backend states to the visible download copy", () => {
     expect(labelForJobStatus("QUEUED", null)).toBe("En espera…");
+    expect(labelForJobStatus("QUEUED", null, "En cola...", 3)).toBe("En espera · 3.º");
     expect(labelForJobStatus("ANALYZING", 4)).toBe("Detectando publicación…");
     expect(labelForJobStatus("DOWNLOADING", 68)).toBe("Descargando · 68%");
     expect(labelForJobStatus("DOWNLOADING", null)).toBe("Descargando…");

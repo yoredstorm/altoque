@@ -91,6 +91,7 @@ function actionLabel(
   jobStatus: string | undefined,
   percent: number | null,
   progressMessage?: string,
+  queuePosition?: number | null,
 ): string {
   if (phase === "idle") return "Pegar y descargar";
   if (phase === "reading") return "Leyendo el portapapeles…";
@@ -99,7 +100,7 @@ function actionLabel(
   if (phase === "success") return "Archivo listo";
   if (phase === "error") return "No pudimos descargar este enlace";
   if (phase === "cancelled") return "Descarga cancelada";
-  return labelForJobStatus(jobStatus, percent, progressMessage);
+  return labelForJobStatus(jobStatus, percent, progressMessage, queuePosition);
 }
 
 export default function App() {
@@ -112,6 +113,7 @@ export default function App() {
   const [message, setMessage] = useState(IDLE_MESSAGE);
   const [percent, setPercent] = useState<number | null>(null);
   const [progressMessage, setProgressMessage] = useState<string | undefined>(undefined);
+  const [queuePosition, setQueuePosition] = useState<number | null>(null);
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDismissed, setInstallDismissed] = useState(() => installHidden());
   const [installReady, setInstallReady] = useState(false);
@@ -178,6 +180,7 @@ export default function App() {
       setJobStatus(undefined);
       setMessage(IDLE_MESSAGE);
       setPercent(null);
+      setQueuePosition(null);
     }, RESET_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);
@@ -296,7 +299,8 @@ export default function App() {
     setJobStatus(progress.status);
     setPercent(progress.percent);
     setProgressMessage(progress.message);
-    setMessage(labelForJobStatus(progress.status, progress.percent, progress.message));
+    setQueuePosition(progress.queuePosition ?? null);
+    setMessage(labelForJobStatus(progress.status, progress.percent, progress.message, progress.queuePosition));
     if (progress.percent != null) {
       const bucket = Math.floor(progress.percent / 25);
       if (bucket > lastTick.current && progress.percent < 100) {
@@ -368,6 +372,7 @@ export default function App() {
     setPhase("working");
     setJobStatus("ANALYZING");
     setProgressMessage(undefined);
+    setQueuePosition(null);
     setMessage(resume ? "Retomando descarga…" : "Detectando publicación…");
     setPercent(null);
     let pause = false;
@@ -507,7 +512,7 @@ export default function App() {
       </main>
     );
 
-  const label = actionLabel(phase, jobStatus, percent, progressMessage);
+  const label = actionLabel(phase, jobStatus, percent, progressMessage, queuePosition);
   const statusTone =
     phase === "partial"
       ? "partial"

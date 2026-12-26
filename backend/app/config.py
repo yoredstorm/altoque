@@ -22,7 +22,9 @@ class Settings(BaseSettings):
     download_root: str = ""
     max_concurrent_jobs: int = 1
     max_jobs_per_client: int = 1
-    max_queued_jobs: int = 8
+    max_jobs_per_ip: int = 12
+    max_queued_jobs: int = 12
+    queued_ttl_seconds: int = 1800
     max_temp_bytes: int = 600 * 1024 * 1024
     trust_proxy: bool = False
     metrics_token: str = ""

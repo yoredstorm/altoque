@@ -1,6 +1,10 @@
+import re
+
 from fastapi import Request
 
 from app.config import settings
+
+BROWSER_ID = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
 
 
 def client_id_from_request(request: Request) -> str:
@@ -14,3 +18,10 @@ def client_id_from_request(request: Request) -> str:
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
+
+
+def browser_id_from_request(request: Request, payload_id: str | None = None) -> str | None:
+    raw = (payload_id or request.headers.get("x-altoque-client") or "").strip()
+    if BROWSER_ID.fullmatch(raw):
+        return raw
+    return None
