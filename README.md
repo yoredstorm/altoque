@@ -98,3 +98,11 @@ $env:ALTOQUE_SAMPLE_URLS="https://..."
 ```
 
 Ver `docs/PRODUCTION.md` para la matriz de certificacion, riesgos residuales y mantenimiento.
+
+### Vista previa multimedia
+
+- Toca las imágenes sobre el botón después de una descarga para abrir el visor. Las tarjetas laterales permiten abrir las fotos correspondientes; el visor también admite flechas, deslizamiento, zoom y selección.
+- Los archivos pequeños disponibles en memoria se pueden reproducir, guardar o compartir si el navegador admite compartir archivos. Los grandes (más de 8 MiB) se entregan al navegador: el visor conserva los datos y, cuando se puede generar, una miniatura JPEG, no una copia completa.
+- Las miniaturas se generan localmente con FFmpeg, bajo el mismo límite de concurrencia del servidor (hasta cuatro miniaturas por trabajo, máximo cinco segundos y 48 KiB por miniatura). Se solicitan con `POST /api/jobs?preview=true`, se entregan junto con el estado autorizado del trabajo y su fallo no cancela la descarga.
+- El visor muestra la última descarga durante 90 segundos. Si se mantiene abierto, la vista local puede durar un máximo de cinco minutos desde que terminó la descarga. El QR no amplía su caducidad. El contenido no se conserva en un historial permanente.
+- Si el servidor identifica fotos faltantes, el visor señala sus posiciones y permite recuperar únicamente esas fotos. Toca la ilustración mientras se procesa una descarga para ver el estado de la cola.

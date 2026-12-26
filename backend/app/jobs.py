@@ -37,6 +37,7 @@ class Job:
     percent: int | None = 0
     error_code: str | None = None
     result: DownloadResult | None = None
+    posters: dict[int, str] = field(default_factory=dict)
     handoff: bool = False
     transfer_key: str | None = None
     transfer_until: float = 0
@@ -81,6 +82,8 @@ class Job:
             payload["filename"] = self.result.filename
             payload["mediaType"] = self.result.media_type
             payload["size"] = sum(sizes)
+            if self.posters:
+                payload["posters"] = self.posters
             if self.result.missing:
                 payload["missing"] = self.result.missing
             payload["partial"] = bool(self.result.partial)

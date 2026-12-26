@@ -47,6 +47,7 @@ from app.memory import read_rss_mb
 from app.metrics import metrics
 from app.netguard import assert_public_destination
 from app.runner import run_worker_download
+from app.preview import build_posters
 from app.schemas import DownloadRequest
 from app.url_guard import UrlGuardError, extract_and_validate_url, extract_and_validate_urls
 
@@ -378,6 +379,7 @@ def create_app(
         request: Request,
         payload: DownloadRequest,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        preview: bool = False,
     ):
         urls = resolve_urls(payload)
         client_id = client_id_from_request(request)
@@ -411,6 +413,12 @@ def create_app(
                         run_download(urls, job.work_dir, job, payload),
                         timeout=settings.job_timeout_seconds,
                     )
+                    if preview and not job.cancel_event.is_set():
+                        # The preview is optional and shares the existing global worker slot.
+                        try:
+                            job.posters = await build_posters(job.result.artifacts(), settings.blob_threshold_bytes)
+                        except Exception:
+                            logger.info("job.preview_unavailable job=%s", job.id)
                 if job.cancel_event.is_set() or job.status == CANCELLED:
                     raise DownloadError("CANCELLED", "La descarga se cancelo.")
                 if job.result and job.result.partial:

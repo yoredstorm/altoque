@@ -23,6 +23,7 @@ export type DownloadPart = {
   filename: string;
   size: number;
   type: string;
+  poster?: string;
 };
 
 export type DownloadOutcome = {
@@ -30,6 +31,7 @@ export type DownloadOutcome = {
   filename: string;
   size: number;
   type: string;
+  poster?: string;
   savedViaBrowser: boolean;
   parts?: DownloadPart[];
   count?: number;
@@ -48,6 +50,9 @@ type JobFileInfo = {
 
 type JobReady = {
   size: number | null;
+  filename?: string;
+  mediaType?: string;
+  posters?: Record<string, string>;
   files?: JobFileInfo[];
   missing?: number[];
   partial?: boolean;
@@ -61,6 +66,9 @@ type JobSnapshot = {
   message: string;
   percent: number | null;
   size?: number | null;
+  filename?: string;
+  mediaType?: string;
+  posters?: Record<string, string>;
   files?: JobFileInfo[];
   itemsProcessed?: number;
   itemsTotal?: number;
@@ -83,6 +91,8 @@ export type Options = {
   retry?: number[];
   resume?: JobHandle;
   started?: (job: JobHandle) => void;
+  preview?: boolean;
+  onReady?: (parts: DownloadPart[]) => void;
 };
 
 const BLOB_LIMIT = 8 * 1024 * 1024;
@@ -120,6 +130,7 @@ export async function requestDownloadMany(
     job = options.resume ?? (await createJob(urls, requestId, options, signal));
     options.started?.(job);
     const ready = await watchJob(job, onProgress, signal);
+    options.onReady?.(describeReady(ready));
     signal?.throwIfAborted();
     if (document.hidden && import.meta.env.MODE !== "test") {
       await waitForForeground(signal);
@@ -158,7 +169,7 @@ async function createJob(
   options: Options,
   signal?: AbortSignal,
 ): Promise<JobHandle> {
-  const created = await fetch(apiUrl("/api/jobs"), {
+  const created = await fetch(apiUrl(options.preview ? "/api/jobs?preview=true" : "/api/jobs"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -307,7 +318,7 @@ async function fetchJobFile(
 ): Promise<DownloadOutcome> {
   const files = ready?.files;
   if (files && files.length > 1) {
-    return withReadyMeta(await fetchJobParts(job, files, signal), ready);
+    return withReadyMeta(await fetchJobParts(job, files, signal, ready?.posters), ready);
   }
 
   const fileUrl = apiUrl(`/api/jobs/${job.id}/file?token=${encodeURIComponent(job.token)}`);
@@ -316,9 +327,10 @@ async function fetchJobFile(
     triggerUrlDownload(fileUrl);
     return withReadyMeta(
       {
-        filename: "al-toque-media",
+        filename: ready?.filename || "al-toque-media",
         size: knownSize,
-        type: "application/octet-stream",
+        type: ready?.mediaType || "application/octet-stream",
+        poster: safePoster(ready?.posters?.["1"]),
         savedViaBrowser: true,
       },
       ready,
@@ -329,13 +341,17 @@ async function fetchJobFile(
   if (!fileResponse.ok) {
     throw new Error(await readError(fileResponse));
   }
-  return withReadyMeta(await toOutcome(fileResponse), ready);
+  return withReadyMeta(
+    { ...(await toOutcome(fileResponse)), poster: safePoster(ready?.posters?.["1"]) },
+    ready,
+  );
 }
 
 async function fetchJobParts(
   job: JobHandle,
   files: JobFileInfo[],
   signal?: AbortSignal,
+  posters?: Record<string, string>,
 ): Promise<DownloadOutcome> {
   const parts: DownloadPart[] = [];
   let totalSize = 0;
@@ -344,7 +360,13 @@ async function fetchJobParts(
     const url = apiUrl(`/api/jobs/${job.id}/files/${file.index}?token=${encodeURIComponent(job.token)}`);
     const type = file.mediaType || "application/octet-stream";
     if (file.size > BLOB_LIMIT) {
-      parts.push({ url, filename: file.filename, size: file.size, type });
+      parts.push({
+        url,
+        filename: file.filename,
+        size: file.size,
+        type,
+        poster: safePoster(posters?.[file.index]),
+      });
       directCount += 1;
     } else {
       const response = await fetch(url, { signal });
@@ -357,6 +379,7 @@ async function fetchJobParts(
         filename: file.filename,
         size: blob.size,
         type: blob.type || type,
+        poster: safePoster(posters?.[file.index]),
       });
     }
     totalSize += parts[parts.length - 1].size;
@@ -419,6 +442,9 @@ function progressFromSnapshot(payload: JobSnapshot): DownloadProgress {
 function readyFromSnapshot(payload: JobSnapshot): JobReady {
   return {
     size: payload.size ?? null,
+    filename: payload.filename,
+    mediaType: payload.mediaType,
+    posters: payload.posters,
     files: payload.files,
     missing: payload.missing,
     partial: payload.partial,
@@ -512,4 +538,29 @@ function waitForForeground(signal?: AbortSignal) {
     signal?.addEventListener("abort", finish);
     finish();
   });
+}
+
+function safePoster(value?: string): string | undefined {
+  return value && value.length <= 66_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(value)
+    ? value
+    : undefined;
+}
+
+function describeReady(ready: JobReady): DownloadPart[] {
+  if (ready.files?.length)
+    return ready.files.map((file) => ({
+      filename: file.filename,
+      type: file.mediaType,
+      size: file.size,
+      poster: safePoster(ready.posters?.[file.index]),
+    }));
+  if (!ready.filename) return [];
+  return [
+    {
+      filename: ready.filename,
+      size: ready.size ?? 0,
+      type: ready.mediaType ?? "application/octet-stream",
+      poster: safePoster(ready.posters?.["1"]),
+    },
+  ];
 }

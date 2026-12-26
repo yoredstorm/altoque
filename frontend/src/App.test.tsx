@@ -14,7 +14,12 @@ function mockJobDownload(filename: string, bytes = "video") {
   const encoder = new TextEncoder();
   return vi.fn().mockImplementation(async (input: string) => {
     const url = String(input);
-    if (url.includes("/api/jobs") && !url.includes("/file") && !url.includes("/events") && !url.includes("/cancel")) {
+    if (
+      url.includes("/api/jobs") &&
+      !url.includes("/file") &&
+      !url.includes("/events") &&
+      !url.includes("/cancel")
+    ) {
       return {
         ok: true,
         json: async () => ({ id: "job1", token: "tok1" }),
@@ -58,9 +63,7 @@ function mockJobDownload(filename: string, bytes = "video") {
 describe("App", () => {
   it("shows the paste and download button as the main action", () => {
     render(<App />);
-    expect(
-      screen.getByRole("button", { name: /pegar y descargar/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /pegar y descargar/i })).toBeInTheDocument();
   });
 
   it("shows the Al Toque logo", () => {
@@ -89,14 +92,12 @@ describe("App", () => {
 
     expect(readText).toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/jobs",
+      "/api/jobs?preview=true",
       expect.objectContaining({
         method: "POST",
       }),
     );
-    expect(
-      await screen.findByText(/TikTok · clip\.mp4 ·/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/TikTok · clip\.mp4 ·/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /archivo listo/i })).toBeInTheDocument();
   });
 
@@ -118,11 +119,7 @@ describe("App", () => {
     expect(await screen.findByText(/Instagram · reel\.mp4/i)).toBeInTheDocument();
 
     expect(
-      await screen.findByRole(
-        "button",
-        { name: /pegar y descargar/i },
-        { timeout: 4500 },
-      ),
+      await screen.findByRole("button", { name: /pegar y descargar/i }, { timeout: 4500 }),
     ).toBeInTheDocument();
   });
 
@@ -140,9 +137,7 @@ describe("App", () => {
 
     expect(screen.queryByLabelText(/pega el enlace/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(
-      await screen.findByText(/no pude leer el portapapeles/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/no pude leer el portapapeles/i)).toBeInTheDocument();
   });
 
   it("never renders a manual paste input on the main screen", () => {
@@ -178,7 +173,12 @@ describe("App", () => {
         if (init?.signal?.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
-        if (url.includes("/api/jobs") && !url.includes("/file") && !url.includes("/events") && !url.includes("/cancel")) {
+        if (
+          url.includes("/api/jobs") &&
+          !url.includes("/file") &&
+          !url.includes("/events") &&
+          !url.includes("/cancel")
+        ) {
           return { ok: true, json: async () => ({ id: "job1", token: "tok1" }) };
         }
         if (url.includes("/cancel")) {
@@ -233,7 +233,7 @@ describe("App", () => {
 
     expect(await screen.findByText(/TikTok · clip\.mp4 ·/i)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/jobs",
+      "/api/jobs?preview=true",
       expect.objectContaining({
         method: "POST",
       }),

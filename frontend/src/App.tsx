@@ -1,7 +1,9 @@
+import MediaStack from "./components/MediaStack";
+import MediaViewer, { QueueViewer } from "./components/MediaViewer";
 import Options from "./components/Options";
 import { Receiver, Transfer } from "./components/Transfer";
 import { duplicate, remember, pocket } from "./lib/pocket";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import ActionControl, { type ActionPhase } from "./components/ActionControl";
 import BrandMark from "./components/BrandMark";
 import InstallSheet from "./components/InstallSheet";
@@ -100,41 +102,6 @@ function actionLabel(
   return labelForJobStatus(jobStatus, percent, progressMessage);
 }
 
-function MediaStack({ file, count }: { file?: File; count: number }) {
-  const preview = useCallback(
-    (el: HTMLImageElement | HTMLVideoElement | null) => {
-      if (!el || !file) return;
-      const url = URL.createObjectURL(file);
-      el.src = el.tagName === "VIDEO" ? url + "#t=0.1" : url;
-      return () => URL.revokeObjectURL(url);
-    },
-    [file],
-  );
-  return (
-    <div className="media-stack" aria-hidden="true">
-      <div className="print print-left" />
-      <div className="print print-right">
-        <span />
-      </div>
-      <div className="print print-reel">
-        {file?.type.startsWith("image/") ? (
-          <img className="media-preview" ref={preview} alt="" />
-        ) : (
-          <>
-            {file?.type.startsWith("video/") && (
-              <video muted playsInline preload="metadata" className="media-preview" ref={preview} />
-            )}
-            <span className="play-mark" />
-          </>
-        )}
-        {count > 1 && <span className="stack-count">×{count}</span>}
-        <span className="film-track" />
-      </div>
-      <span className="save-mark" />
-    </div>
-  );
-}
-
 export default function App() {
   const inFlight = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -149,6 +116,12 @@ export default function App() {
   const [installDismissed, setInstallDismissed] = useState(() => installHidden());
   const [installReady, setInstallReady] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
+  const [media, setMedia] = useState<DownloadPart[]>([]);
+  const [mediaPartial, setMediaPartial] = useState(false);
+  const [mediaMissing, setMediaMissing] = useState<number[]>([]);
+  const [viewerIndex, setViewerIndex] = useState(0);
+  const [viewer, setViewer] = useState<"media" | "queue" | null>(null);
+  const [activePlatform, setActivePlatform] = useState("Al Toque");
   const [transfer, setTransfer] = useState<JobHandle>();
   const [accepted, setAccepted] = useState(false);
   const [pending, setPending] = useState(() => pocket());
@@ -157,7 +130,8 @@ export default function App() {
   const [retry, setRetry] = useState<Task>();
   const [notice, setNotice] = useState("");
   const queue = useRef<Task[]>([]);
-  const [waiting, setWaiting] = useState(0);
+  const [waitingTasks, setWaitingTasks] = useState<string[]>([]);
+  const waiting = waitingTasks.length;
   const startedAt = useRef(0);
   const [shareUntil, setShareUntil] = useState(0);
   const [catching, setCatching] = useState(false);
@@ -180,6 +154,7 @@ export default function App() {
   const installOpen =
     !receive &&
     !options &&
+    !viewer &&
     !pending &&
     installReady &&
     !installDismissed &&
@@ -214,11 +189,18 @@ export default function App() {
     const timer = window.setTimeout(
       () => {
         setFiles([]);
-        setTransfer(undefined);
+        setMedia([]);
+        setViewer(null);
         setShareUntil(0);
       },
-      Math.max(shareUntil - Date.now(), 0),
+      Math.max(shareUntil + (viewer ? 210000 : 0) - Date.now(), 0),
     );
+    return () => window.clearTimeout(timer);
+  }, [shareUntil, viewer]);
+
+  useEffect(() => {
+    if (!shareUntil) return;
+    const timer = window.setTimeout(() => setTransfer(undefined), Math.max(0, shareUntil - Date.now()));
     return () => window.clearTimeout(timer);
   }, [shareUntil]);
 
@@ -356,14 +338,14 @@ export default function App() {
       queue.current.push({ url, mode });
     }
     setNotice(note);
-    setWaiting(queue.current.length);
+    setWaitingTasks(queue.current.map((task) => detectPlatform(task.url)));
     if (!inFlight.current) await drain();
   }
 
   async function drain() {
     if (inFlight.current) return;
     const task = queue.current.shift();
-    setWaiting(queue.current.length);
+    setWaitingTasks(queue.current.map((task) => detectPlatform(task.url)));
     if (!task) return;
     inFlight.current = true;
     const { url, mode, resume } = task;
@@ -376,6 +358,11 @@ export default function App() {
     setPending(null);
     setTransfer(undefined);
     setFiles([]);
+    setMedia([]);
+    setMediaPartial(false);
+    setMediaMissing([]);
+    setActivePlatform(url ? detectPlatform(url) : "Al Toque");
+    setViewer(null);
     setShareUntil(0);
     setAccepted(false);
     setPhase("working");
@@ -390,6 +377,8 @@ export default function App() {
         retry: task.retry,
         resume,
         handoff: !mobile,
+        preview: true,
+        onReady: (parts) => setMedia(parts),
         started: (job) => {
           current = job;
           setAccepted(!!pocket(job));
@@ -401,6 +390,11 @@ export default function App() {
       const parts = file.parts ?? [file];
       if (file.parts) await triggerDownloadParts(file.parts, controller.signal);
       else if (file.blob) triggerBrowserDownload(file.blob, file.filename);
+      setMedia(
+        parts.map(({ blob, filename, size, type, poster }) => ({ blob, filename, size, type, poster })),
+      );
+      setMediaPartial(Boolean(file.partial));
+      setMediaMissing(file.missing ?? []);
       if (parts.every((part) => part.blob)) {
         setFiles(
           parts.map(
@@ -434,6 +428,8 @@ export default function App() {
       pause = true;
       setPercent(null);
       if (controller.signal.aborted) {
+        setMedia([]);
+        setViewer(null);
         setPhase("cancelled");
         setMessage("Descarga cancelada");
       } else {
@@ -442,6 +438,8 @@ export default function App() {
           setPending(current);
           current = undefined;
         } else if (url) setRetry(task);
+        setMedia([]);
+        setViewer(null);
         fail(humanizeMessage(reason));
       }
     } finally {
@@ -529,7 +527,60 @@ export default function App() {
         </header>
 
         <section className="app-main" aria-labelledby="app-title">
-          <MediaStack file={files[0]} count={busy ? waiting + 1 : files.length} />
+          <MediaStack
+            items={media}
+            count={busy ? waiting + 1 : media.length}
+            busy={busy}
+            percent={percent}
+            partial={mediaPartial}
+            missing={mediaMissing}
+            onOpen={
+              busy || media.length
+                ? (index) => {
+                    setViewerIndex(index);
+                    vibrateTap();
+                    setViewer(busy ? "queue" : "media");
+                  }
+                : undefined
+            }
+          />
+          {(busy || media.length > 0) && (
+            <button
+              className="text-btn compact-preview"
+              onClick={() => {
+                setViewerIndex(0);
+                setViewer(busy ? "queue" : "media");
+              }}
+            >
+              {busy ? "Ver cola de descargas" : "Abrir vista previa"}
+            </button>
+          )}
+          {viewer === "queue" && busy && (
+            <QueueViewer
+              active={activePlatform}
+              waiting={waitingTasks}
+              percent={percent}
+              close={() => setViewer(null)}
+            />
+          )}
+          {viewer && !busy && media.length > 0 && (
+            <MediaViewer
+              items={media}
+              initialIndex={viewerIndex}
+              partial={mediaPartial}
+              missing={mediaMissing}
+              transfer={transfer}
+              retry={
+                retry?.retry
+                  ? () => {
+                      setViewer(null);
+                      runFirst(retry);
+                    }
+                  : undefined
+              }
+              close={() => setViewer(null)}
+            />
+          )}
           <h1 id="app-title" className="app-title">
             Guarda lo que te gusta.
           </h1>
@@ -599,14 +650,14 @@ export default function App() {
                     className="text-btn"
                     onClick={() => {
                       queue.current = [];
-                      setWaiting(0);
+                      setWaitingTasks([]);
                     }}
                   >
                     Vaciar cola ({waiting})
                   </button>
                 </>
               )}
-              {!busy && transfer && !mobile && <Transfer key={transfer.id} job={transfer} />}
+              {!busy && !viewer && transfer && !mobile && <Transfer key={transfer.id} job={transfer} />}
               {canShareLast ? (
                 <button type="button" className="text-btn" onClick={handleShareFile}>
                   {files.length > 1 ? "Compartir archivos" : "Compartir archivo"}

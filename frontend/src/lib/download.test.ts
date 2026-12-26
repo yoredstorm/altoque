@@ -173,3 +173,38 @@ it("resumes a partial job without submitting another download", async () => {
   expect(file.partial).toBe(true);
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
+
+it("shows the small poster before handing a large file to the browser", async () => {
+  const ready = vi.fn();
+  const poster = "data:image/jpeg;base64,YQ==";
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === "/api/jobs?preview=true")
+      return { ok: true, json: async () => ({ id: "job", token: "token" }) };
+    if (url.includes("/events"))
+      return sseResponse([
+        {
+          status: "READY",
+          size: 20_000_000,
+          filename: "clip.mp4",
+          mediaType: "video/mp4",
+          posters: { "1": poster },
+        },
+      ]);
+    throw new Error("Must not fetch a large blob");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const result = await requestDownloadMany(
+    ["https://www.instagram.com/reel/example/"],
+    undefined,
+    undefined,
+    { preview: true, onReady: ready },
+  );
+  expect(ready).toHaveBeenCalledWith([
+    { filename: "clip.mp4", type: "video/mp4", size: 20_000_000, poster },
+  ]);
+  expect(result.poster).toBe(poster);
+  expect(result.blob).toBeUndefined();
+  expect(result.savedViaBrowser).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
