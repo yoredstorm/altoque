@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -25,7 +25,7 @@ from starlette.background import BackgroundTask
 from app.adapters import canonical_key, platform_name
 from app.client_ip import client_id_from_request
 from app.config import settings
-from app.downloader import DownloadError, DownloadResult, download_media
+from app.downloader import DownloadError, DownloadResult
 from app.jobs import (
     ACTIVE,
     ANALYZING,
@@ -41,8 +41,10 @@ from app.jobs import (
     Job,
     JobStore,
 )
+from app.memory import read_rss_mb
 from app.metrics import metrics
 from app.netguard import assert_public_destination
+from app.runner import run_worker_download
 from app.schemas import DownloadRequest
 from app.url_guard import UrlGuardError, extract_and_validate_url, extract_and_validate_urls
 
@@ -62,6 +64,7 @@ STATUS_BY_CODE = {
     "BUSY": 429,
     "RATE_LIMITED": 429,
     "DOWNLOAD_FAILED": 502,
+    "RESOURCE_LIMIT": 503,
 }
 
 RETRYABLE = {"DOWNLOAD_FAILED", "TIMEOUT"}
@@ -72,6 +75,7 @@ PERMANENT = {
     "TOO_LARGE",
     "CANCELLED",
     "UNAUTHORIZED",
+    "RESOURCE_LIMIT",
 }
 
 
@@ -80,6 +84,7 @@ def create_app(
     downloader: Downloader | None = None,
     rate_limit: str | None = None,
     dns_check: bool = True,
+    worker_command: Sequence[str] | None = None,
 ) -> FastAPI:
     limiter = Limiter(key_func=client_id_from_request, default_limits=[])
     root = Path(download_root or settings.download_root or tempfile.gettempdir()) / "altoque"
@@ -146,7 +151,10 @@ def create_app(
     async def read_metrics(x_metrics_token: str | None = Header(default=None)):
         if not settings.metrics_token or x_metrics_token != settings.metrics_token:
             return _error("UNAUTHORIZED", "No autorizado.")
-        return metrics.snapshot(jobs.active_count(), jobs.queued_count())
+        snapshot = metrics.snapshot(jobs.active_count(), jobs.queued_count())
+        api_rss = read_rss_mb()
+        snapshot["apiRssMb"] = round(api_rss, 1) if api_rss is not None else None
+        return snapshot
 
     def resolve_urls(payload: DownloadRequest) -> list[str]:
         if payload.urls:
@@ -176,16 +184,6 @@ def create_app(
         return unique
 
     async def run_download(urls: list[str], work_dir: Path, job: Job | None = None) -> DownloadResult:
-        worker = downloader or (
-            lambda media_url, dest: download_media(
-                media_url,
-                dest,
-                settings.max_bytes,
-                progress=(lambda message, percent: _progress(job, message, percent)) if job else None,
-                cancel_event=job.cancel_event if job else None,
-            )
-        )
-
         results: list[DownloadResult] = []
         if job:
             job.items_total = len(urls)
@@ -205,10 +203,27 @@ def create_app(
                     shutil.rmtree(item_dir, ignore_errors=True)
                 item_dir.mkdir(parents=True, exist_ok=True)
                 try:
-                    result = await asyncio.wait_for(
-                        asyncio.to_thread(worker, url, item_dir),
-                        timeout=settings.stage_timeout_seconds,
-                    )
+                    if downloader is not None:
+                        result = await asyncio.wait_for(
+                            asyncio.to_thread(downloader, url, item_dir),
+                            timeout=settings.stage_timeout_seconds,
+                        )
+                    else:
+                        result = await run_worker_download(
+                            url,
+                            item_dir,
+                            settings.max_bytes,
+                            timeout_seconds=settings.stage_timeout_seconds,
+                            progress=(
+                                (lambda message, percent: _progress(job, message, percent))
+                                if job
+                                else None
+                            ),
+                            cancel_event=job.cancel_event if job else None,
+                            command=worker_command,
+                            memory_limit_mb=settings.worker_memory_limit_mb,
+                            on_memory=metrics.record_worker_memory,
+                        )
                     if job and job.cancel_event.is_set():
                         raise DownloadError("CANCELLED", "La descarga se cancelo.")
                     results.append(result)
@@ -218,11 +233,12 @@ def create_app(
                         await jobs.publish(job, force=True)
                     break
                 except TimeoutError as exc:
-                    if job:
-                        job.cancel_event.set()
                     last_error = DownloadError("TIMEOUT", "La descarga tardo demasiado.")
                     if attempt == 2:
                         raise last_error from exc
+                    if job:
+                        await _set_status(job, DOWNLOADING, "Reintentando...", None)
+                    await asyncio.sleep((2**attempt) * 0.2 + random.random() * 0.2)
                 except DownloadError as exc:
                     last_error = exc
                     if exc.code in PERMANENT or exc.code not in RETRYABLE or attempt == 2:
@@ -402,8 +418,7 @@ def create_app(
         job.error_code = "CANCELLED"
         job.finished_at = time.time()
         metrics.mark_cancelled()
-        if job.work_dir:
-            _cleanup(job.work_dir)
+        # The runner kills the worker process and removes the work dir after it exits.
         await jobs.publish(job, force=True)
         return job.snapshot()
 
@@ -445,7 +460,7 @@ def create_app(
             job.percent = min(max(percent, 0), 99)
         if "Descargando" in message:
             job.status = DOWNLOADING
-        elif "Preparando" in message or "Buscando" in message:
+        elif "Preparando" in message or "Buscando" in message or "Convirtiendo" in message:
             job.status = PROCESSING
         elif "Empaquetando" in message:
             job.status = PACKAGING

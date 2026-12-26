@@ -7,10 +7,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.config import settings
 from app.filenames import safe_download_name
 from app.media import needs_transcode, probe_media, transcode_to_mp4
 
 ProgressFn = Callable[[str, int | None], None]
+
+# Prefer a single progressive MP4 with H.264 + audio so no merge or transcode is needed.
+# TikTok labels its codecs as h264/h265 (not avc1), so match both names.
+FORMAT_SELECTOR = (
+    "b[ext=mp4][vcodec~='^(avc|h264)'][acodec!=none]"
+    "/b[vcodec~='^(avc|h264)'][acodec!=none]"
+    "/bv*[vcodec~='^(avc|h264)']+ba/b[vcodec~='^(avc|h264)']"
+    "/b[ext=mp4]/b"
+)
 
 MEDIA_EXTENSIONS = {
     ".mp4",
@@ -90,7 +100,7 @@ def download_media(
     report("Detectando contenido...", 4)
     opts = {
         "outtmpl": str(dest / "%(id)s.%(ext)s"),
-        "format": "bv*[vcodec^=avc1]+ba/b[vcodec^=avc1]/bv*+ba/b",
+        "format": FORMAT_SELECTOR,
         "merge_output_format": "mp4",
         "noplaylist": False,
         "playlistend": 20,
@@ -130,7 +140,7 @@ def download_media(
             "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
         )
 
-    files = [_ensure_compatible(path, dest, cancel_event) for path in files]
+    files = [_ensure_compatible(path, dest, cancel_event, report) for path in files]
     total_size = sum(path.stat().st_size for path in files)
     if total_size > max_bytes:
         raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
@@ -143,7 +153,7 @@ def download_media(
         entries = info.get("entries")
         if isinstance(entries, list) and entries:
             report(f"Encontramos {len(files)} archivos.", 90)
-    if duration and duration > 180:
+    if duration and duration > settings.max_duration_seconds:
         raise DownloadError("TOO_LARGE", "El video supera la duracion maxima permitida.")
 
     if len(files) == 1:
@@ -186,13 +196,38 @@ def download_media(
     )
 
 
-def _ensure_compatible(path: Path, dest: Path, cancel_event: threading.Event | None = None) -> Path:
+def _ensure_compatible(
+    path: Path,
+    dest: Path,
+    cancel_event: threading.Event | None = None,
+    progress: ProgressFn | None = None,
+) -> Path:
     if cancel_event and cancel_event.is_set():
         raise DownloadError("CANCELLED", "La descarga se cancelo.")
     probe = probe_media(path)
     if not needs_transcode(path, probe):
         return path
-    return transcode_to_mp4(path, dest)
+
+    def on_progress(percent: int) -> None:
+        if progress:
+            progress("Convirtiendo video...", 92 + int(max(0, min(percent, 100)) * 3 / 100))
+
+    converted = transcode_to_mp4(
+        path,
+        dest,
+        probe=probe,
+        timeout=settings.transcode_timeout_seconds,
+        max_dimension=settings.transcode_max_dimension,
+        cancel_event=cancel_event,
+        on_progress=on_progress,
+    )
+    if cancel_event and cancel_event.is_set():
+        if converted != path:
+            converted.unlink(missing_ok=True)
+        raise DownloadError("CANCELLED", "La descarga se cancelo.")
+    if converted != path:
+        path.unlink(missing_ok=True)
+    return converted
 
 
 def _collect_media_files(dest: Path) -> list[Path]:

@@ -12,6 +12,8 @@ class Metrics:
         self.failed = 0
         self.cancelled = 0
         self.bytes_served = 0
+        self.worker_last_rss_mb = 0
+        self.worker_peak_rss_mb = 0
         self.by_platform_ok: dict[str, int] = defaultdict(int)
         self.by_platform_fail: dict[str, int] = defaultdict(int)
         self.errors: dict[str, int] = defaultdict(int)
@@ -38,6 +40,15 @@ class Metrics:
         with self._lock:
             self.cancelled += 1
 
+    def record_worker_memory(self, peak_mb: float | None) -> None:
+        if peak_mb is None:
+            return
+        value = int(round(peak_mb))
+        with self._lock:
+            self.worker_last_rss_mb = value
+            if value > self.worker_peak_rss_mb:
+                self.worker_peak_rss_mb = value
+
     def snapshot(self, active: int, queued: int) -> dict:
         with self._lock:
             return {
@@ -48,6 +59,8 @@ class Metrics:
                 "bytesServed": self.bytes_served,
                 "active": active,
                 "queued": queued,
+                "workerLastRssMb": self.worker_last_rss_mb,
+                "workerPeakRssMb": self.worker_peak_rss_mb,
                 "platformsOk": dict(self.by_platform_ok),
                 "platformsFail": dict(self.by_platform_fail),
                 "errors": dict(self.errors),

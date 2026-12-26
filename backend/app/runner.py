@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from app.downloader import DownloadError, DownloadResult
+from app.memory import process_tree_rss_mb
+
+logger = logging.getLogger("altoque.runner")
+
+ProgressFn = Callable[[str, int | None], None]
+MemoryFn = Callable[[float | None], None]
+
+POLL_INTERVAL_SECONDS = 0.15
+MEMORY_CHECK_INTERVAL_SECONDS = 0.25
+
+
+def default_worker_command() -> list[str]:
+    return [sys.executable, "-u", "-m", "app.worker"]
+
+
+def _worker_env() -> dict[str, str]:
+    env = os.environ.copy()
+    backend_dir = str(Path(__file__).resolve().parent.parent)
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = f"{backend_dir}{os.pathsep}{existing}" if existing else backend_dir
+    return env
+
+
+async def run_worker_download(
+    url: str,
+    dest: Path,
+    max_bytes: int,
+    *,
+    timeout_seconds: float,
+    progress: ProgressFn | None = None,
+    cancel_event: threading.Event | None = None,
+    command: Sequence[str] | None = None,
+    memory_limit_mb: int = 0,
+    on_memory: MemoryFn | None = None,
+) -> DownloadResult:
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    cmd = list(command) if command else default_worker_command()
+    log_path = dest / ".worker.log"
+    log_handle = log_path.open("wb")
+    platform_kwargs: dict = {}
+    if os.name == "nt":
+        platform_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        platform_kwargs["start_new_session"] = True
+
+    peak_rss = 0.0
+    observed_memory = False
+    proc: asyncio.subprocess.Process | None = None
+    try:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                url,
+                str(dest),
+                str(max_bytes),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=log_handle,
+                env=_worker_env(),
+                **platform_kwargs,
+            )
+        except OSError as exc:
+            raise DownloadError("DOWNLOAD_FAILED", "No se pudo iniciar la descarga.") from exc
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(timeout_seconds, 0.1)
+        last_memory_check = 0.0
+        result_payload: dict | None = None
+        error_payload: dict | None = None
+        assert proc.stdout is not None
+
+        while True:
+            if cancel_event and cancel_event.is_set():
+                await _kill_process_tree(proc)
+                raise DownloadError("CANCELLED", "La descarga se cancelo.")
+            now = loop.time()
+            if now >= deadline:
+                await _kill_process_tree(proc)
+                raise DownloadError("TIMEOUT", "La descarga tardo demasiado.")
+            if memory_limit_mb and now - last_memory_check >= MEMORY_CHECK_INTERVAL_SECONDS:
+                last_memory_check = now
+                rss = process_tree_rss_mb(proc.pid)
+                if rss is not None:
+                    observed_memory = True
+                    peak_rss = max(peak_rss, rss)
+                    if rss > memory_limit_mb:
+                        await _kill_process_tree(proc)
+                        raise DownloadError(
+                            "RESOURCE_LIMIT",
+                            "La descarga consumio demasiada memoria.",
+                        )
+            try:
+                line = await asyncio.wait_for(proc.stdout.readline(), timeout=POLL_INTERVAL_SECONDS)
+            except TimeoutError:
+                continue
+            if not line:
+                break
+            payload = _parse_payload(line)
+            if not payload:
+                continue
+            kind = payload.get("type")
+            if kind == "progress":
+                if progress:
+                    percent = payload.get("percent")
+                    progress(
+                        str(payload.get("message") or ""),
+                        percent if isinstance(percent, int) else None,
+                    )
+            elif kind == "result":
+                result_payload = payload
+            elif kind == "error":
+                error_payload = payload
+
+        if proc.returncode is None:
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5)
+            except TimeoutError:
+                await _kill_process_tree(proc)
+                raise DownloadError("TIMEOUT", "La descarga tardo demasiado.") from None
+
+        if error_payload:
+            raise DownloadError(
+                str(error_payload.get("code") or "DOWNLOAD_FAILED"),
+                str(error_payload.get("message") or "No se pudo descargar este enlace."),
+            )
+        if result_payload:
+            return _result_from_payload(result_payload, dest)
+        logger.warning(
+            "Worker exited without result (code=%s): %s",
+            proc.returncode,
+            _tail(log_path),
+        )
+        raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
+    except asyncio.CancelledError:
+        if proc is not None:
+            await _kill_process_tree(proc)
+        raise
+    finally:
+        if proc is not None and proc.returncode is None:
+            with contextlib.suppress(Exception):
+                await _kill_process_tree(proc)
+        log_handle.close()
+        if observed_memory and on_memory is not None:
+            with contextlib.suppress(Exception):
+                on_memory(peak_rss)
+
+
+def _parse_payload(line: bytes) -> dict | None:
+    try:
+        payload = json.loads(line.decode("utf-8", "replace"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _result_from_payload(payload: dict, dest: Path) -> DownloadResult:
+    try:
+        root = dest.resolve()
+        result_path = Path(str(payload.get("path") or "")).resolve()
+    except (OSError, ValueError) as exc:
+        raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.") from exc
+    if not result_path.is_relative_to(root) or not result_path.is_file():
+        raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
+    filename = str(payload.get("filename") or result_path.name)
+    media_type = str(payload.get("media_type") or "application/octet-stream")
+    note = payload.get("note")
+    return DownloadResult(
+        path=result_path,
+        filename=filename,
+        media_type=media_type,
+        partial=bool(payload.get("partial")),
+        note=str(note) if note is not None else None,
+    )
+
+
+async def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    try:
+        if os.name == "nt":
+            await _taskkill_tree(proc.pid)
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+        else:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+    except Exception:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.wait(), timeout=2)
+
+
+async def _taskkill_tree(pid: int) -> None:
+    try:
+        killer = await asyncio.create_subprocess_exec(
+            "taskkill",
+            "/F",
+            "/T",
+            "/PID",
+            str(pid),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        await asyncio.wait_for(killer.wait(), timeout=5)
+    except (OSError, TimeoutError):
+        pass
+
+
+def _tail(path: Path, limit: int = 2000) -> str:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    return data[-limit:].decode("utf-8", "replace").strip()

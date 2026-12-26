@@ -12,8 +12,11 @@ class Settings(BaseSettings):
     max_items_per_post: int = 20
     max_duration_seconds: int = 180
     download_timeout_seconds: int = 90
-    job_timeout_seconds: int = 180
-    stage_timeout_seconds: int = 90
+    job_timeout_seconds: int = 360
+    stage_timeout_seconds: int = 240
+    transcode_timeout_seconds: int = 150
+    transcode_max_dimension: int = 1920
+    worker_memory_limit_mb: int = 320
     job_ttl_seconds: int = 600
     rate_limit: str = "8/minute"
     download_root: str = ""

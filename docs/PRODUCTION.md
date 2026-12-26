@@ -39,9 +39,11 @@ La version auditada ya tenia una pantalla unica, jobs, SSE, yt-dlp, fallback de 
 1. El usuario pega, comparte o arrastra un enlace.
 2. El frontend crea `POST /api/jobs` con `request_id`.
 3. El backend valida URL, publicacion, DNS publico y cupos.
-4. El worker descarga, convierte solo si ffprobe lo exige y empaqueta si hay varios archivos.
-5. SSE entrega etapas reales. Si no hay tamano total, el porcentaje puede ir vacio.
-6. El archivo se entrega con token. Los archivos grandes no se cargan enteros en memoria del navegador.
+4. Cada descarga corre en un subproceso worker aislado (`app.worker`): yt-dlp, ffmpeg y el fallback de imagenes viven ahi, no en el proceso de la API.
+5. El selector prefiere MP4 H.264/AAC de un solo archivo. Si hace falta convertir, ffmpeg usa un perfil de bajo consumo (1 hilo de decoder y encoder, sin lookahead, 1080p maximo) y el worker se limita por RSS.
+6. El worker se mata completo al cancelar o vencer el timeout; la API no acumula hilos huerfanos ni memoria de yt-dlp.
+7. SSE entrega etapas reales, incluida la conversion. Si no hay tamano total, el porcentaje puede ir vacio.
+8. El archivo se entrega con token. Los archivos grandes no se cargan enteros en memoria del navegador.
 
 Limitacion: una sola instancia. El almacen de jobs es memoria local.
 
@@ -75,14 +77,15 @@ No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pru
 
 ## 6. Monitoreo y mantenimiento
 
-- Revisar `/api/health` y, con token, `/api/metrics`.
+- Revisar `/api/health` y, con token, `/api/metrics` (incluye `apiRssMb`, `workerLastRssMb` y `workerPeakRssMb`).
 - Programar `backend/scripts/check_extractors.py` con `ALTOQUE_SAMPLE_URLS` autorizadas.
 - Actualizar `yt-dlp` en un entorno de prueba, correr pytest y una muestra autorizada, y conservar la version anterior para rollback.
 - Rotar `METRICS_TOKEN` si se expone.
 
 ## 7. Riesgos residuales
 
-- yt-dlp puede tardar hasta el timeout de socket en atender una cancelacion.
+- Si se cancela o vence un trabajo, el worker y sus subprocesos se matan por grupo; el timeout de red puede demorar hasta el siguiente sondeo (150 ms).
+- En el plan gratis de Render (0.1 CPU), convertir un video largo puede superar `TRANSCODE_TIMEOUT_SECONDS`; en ese caso se entrega el archivo original sin convertir.
 - Instagram y Threads pueden devolver carruseles parciales si la red no expone todos los elementos sin login.
 - El almacen en memoria se pierde al reiniciar; los temporales se borran al arrancar.
 - Vercel no ejecuta el backend: la API sigue en Render u otro host con ffmpeg.
