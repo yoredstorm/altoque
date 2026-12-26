@@ -343,6 +343,8 @@ def create_app(
             except Exception:
                 logger.exception("Job failed %s", job.id)
                 _fail_job(job, "DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
+            if job.status != READY and job.work_dir:
+                _cleanup(job.work_dir)
             await jobs.publish(job, force=True)
 
         asyncio.create_task(runner())
@@ -400,6 +402,8 @@ def create_app(
         job.error_code = "CANCELLED"
         job.finished_at = time.time()
         metrics.mark_cancelled()
+        if job.work_dir:
+            _cleanup(job.work_dir)
         await jobs.publish(job, force=True)
         return job.snapshot()
 
@@ -410,10 +414,17 @@ def create_app(
             return _error("DOWNLOAD_FAILED", "El archivo ya no esta disponible.")
 
         size = job.result.path.stat().st_size if job.result.path.exists() else 0
+
+        async def _release() -> None:
+            if job.work_dir:
+                _cleanup(job.work_dir)
+            job.result = None
+
         return FileResponse(
             path=job.result.path,
             filename=job.result.filename,
             media_type=job.result.media_type,
+            background=BackgroundTask(_release),
             headers={"Cache-Control": "no-store", "X-AlToque-Size": str(size)},
         )
 

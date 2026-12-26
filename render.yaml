@@ -21,7 +21,7 @@ services:
       - key: RATE_LIMIT
         value: 8/minute
       - key: MAX_CONCURRENT_JOBS
-        value: "2"
+        value: "1"
       - key: MAX_JOBS_PER_CLIENT
         value: "1"
       - key: TRUST_PROXY

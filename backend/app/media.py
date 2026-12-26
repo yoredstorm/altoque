@@ -34,17 +34,22 @@ def probe_media(path: Path) -> dict:
 
 
 def needs_transcode(path: Path, probe: dict) -> bool:
-    if path.suffix.lower() in COMPATIBLE_IMAGE or path.suffix.lower() == ".zip":
+    suffix = path.suffix.lower()
+    if suffix in COMPATIBLE_IMAGE or suffix == ".zip":
+        return False
+    if suffix in {".mp4", ".webm", ".m4a", ".mp3"} and not probe:
         return False
     streams = probe.get("streams") or []
     video = next((stream for stream in streams if stream.get("codec_type") == "video"), None)
     audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), None)
     if not video:
-        return path.suffix.lower() not in {".mp4", ".webm", ".m4a", ".mp3"}
+        return suffix not in {".mp4", ".webm", ".m4a", ".mp3"}
     container = str((probe.get("format") or {}).get("format_name") or "")
     video_ok = str(video.get("codec_name") or "").lower() in {"h264", "avc1"}
     audio_ok = audio is None or str(audio.get("codec_name") or "").lower() in {"aac", "mp3"}
-    container_ok = "mp4" in container or path.suffix.lower() == ".mp4"
+    container_ok = "mp4" in container or suffix == ".mp4"
+    if suffix in {".mp4", ".webm"} and video_ok and audio_ok:
+        return False
     return not (video_ok and audio_ok and container_ok)
 
 

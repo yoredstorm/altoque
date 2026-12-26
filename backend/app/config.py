@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     job_ttl_seconds: int = 600
     rate_limit: str = "8/minute"
     download_root: str = ""
-    max_concurrent_jobs: int = 2
+    max_concurrent_jobs: int = 1
     max_jobs_per_client: int = 1
     max_queued_jobs: int = 8
     max_temp_bytes: int = 600 * 1024 * 1024

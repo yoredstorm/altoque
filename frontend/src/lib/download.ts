@@ -58,8 +58,8 @@ export async function requestDownloadMany(
 
   try {
     job = await createJob(urls, requestId, signal);
-    await watchJob(job, onProgress, signal);
-    return fetchJobFile(job, signal);
+    const readySize = await watchJob(job, onProgress, signal);
+    return fetchJobFile(job, signal, readySize);
   } catch (error) {
     if (signal?.aborted) {
       if (job) {
@@ -129,22 +129,21 @@ async function watchJob(
   job: JobHandle,
   onProgress?: (progress: DownloadProgress) => void,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<number | null> {
   let attempts = 0;
   while (attempts < 4) {
     try {
-      await readEventStream(job, onProgress, signal);
-      return;
+      return await readEventStream(job, onProgress, signal);
     } catch (error) {
       if (signal?.aborted) {
         throw error;
       }
       attempts += 1;
       const recovered = await recoverJob(job);
-      if (recovered === "ready") {
-        return;
+      if (recovered.status === "ready") {
+        return recovered.size;
       }
-      if (recovered === "failed") {
+      if (recovered.status === "failed") {
         throw error instanceof Error ? error : new Error("No se pudo descargar.");
       }
       if (attempts >= 4) {
@@ -153,13 +152,14 @@ async function watchJob(
       await wait(300 * 2 ** attempts);
     }
   }
+  return null;
 }
 
 async function readEventStream(
   job: JobHandle,
   onProgress?: (progress: DownloadProgress) => void,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<number | null> {
   const response = await fetch(
     apiUrl(`/api/jobs/${job.id}/events?token=${encodeURIComponent(job.token)}`),
     { signal },
@@ -185,56 +185,62 @@ async function readEventStream(
         status: string;
         message: string;
         percent: number | null;
+        size?: number | null;
       };
       onProgress?.({ message: payload.message, percent: payload.percent });
       if (TERMINAL_BAD.has(payload.status)) {
         throw new Error(payload.message || "No se pudo descargar.");
       }
       if (TERMINAL_OK.has(payload.status)) {
-        return;
+        return payload.size ?? null;
       }
     }
   }
 
   const recovered = await recoverJob(job);
-  if (recovered === "ready") {
-    return;
+  if (recovered.status === "ready") {
+    return recovered.size;
   }
   throw new Error("Se perdio el seguimiento de la descarga.");
 }
 
-async function recoverJob(job: JobHandle): Promise<"ready" | "failed" | "active"> {
+async function recoverJob(
+  job: JobHandle,
+): Promise<{ status: "ready" | "failed" | "active"; size: number | null }> {
   try {
     const response = await fetch(
       apiUrl(`/api/jobs/${job.id}?token=${encodeURIComponent(job.token)}`),
     );
     if (!response.ok) {
-      return "failed";
+      return { status: "failed", size: null };
     }
-    const payload = (await response.json()) as { status: string; message?: string };
+    const payload = (await response.json()) as { status: string; message?: string; size?: number | null };
     if (TERMINAL_OK.has(payload.status)) {
-      return "ready";
+      return { status: "ready", size: payload.size ?? null };
     }
     if (TERMINAL_BAD.has(payload.status)) {
       throw new Error(payload.message || "No se pudo descargar.");
     }
-    return "active";
+    return { status: "active", size: null };
   } catch (error) {
     if (error instanceof Error && error.message !== "Failed to fetch") {
       throw error;
     }
-    return "active";
+    return { status: "active", size: null };
   }
 }
 
-async function fetchJobFile(job: JobHandle, signal?: AbortSignal): Promise<DownloadOutcome> {
+async function fetchJobFile(
+  job: JobHandle,
+  signal?: AbortSignal,
+  knownSize?: number | null,
+): Promise<DownloadOutcome> {
   const fileUrl = apiUrl(`/api/jobs/${job.id}/file?token=${encodeURIComponent(job.token)}`);
-  const headSize = await probeSize(fileUrl, signal);
-  if (headSize != null && headSize > BLOB_LIMIT) {
+  if (knownSize != null && knownSize > BLOB_LIMIT) {
     triggerUrlDownload(fileUrl);
     return {
       filename: "al-toque-media",
-      size: headSize,
+      size: knownSize,
       type: "application/octet-stream",
       savedViaBrowser: true,
     };
@@ -245,19 +251,6 @@ async function fetchJobFile(job: JobHandle, signal?: AbortSignal): Promise<Downl
     throw new Error(await readError(fileResponse));
   }
   return toOutcome(fileResponse);
-}
-
-async function probeSize(fileUrl: string, signal?: AbortSignal): Promise<number | null> {
-  try {
-    const response = await fetch(fileUrl, { method: "GET", headers: { Range: "bytes=0-0" }, signal });
-    const length = response.headers.get("content-length") || response.headers.get("x-altoque-size");
-    if (response.body) {
-      await response.body.cancel();
-    }
-    return length ? Number(length) : null;
-  } catch {
-    return null;
-  }
 }
 
 async function toOutcome(response: Response): Promise<DownloadOutcome> {

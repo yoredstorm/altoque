@@ -7,7 +7,7 @@ services:
       DOWNLOAD_TIMEOUT_SECONDS: "90"
       RATE_LIMIT: 8/minute
       TRUST_PROXY: "true"
-      MAX_CONCURRENT_JOBS: "2"
+      MAX_CONCURRENT_JOBS: "1"
       MAX_JOBS_PER_CLIENT: "1"
       JOB_TTL_SECONDS: "600"
     expose:

@@ -169,6 +169,8 @@ def download_media(
                 arcname = f"{index:02d}-{media.name}"
             used_names.add(arcname)
             archive.write(media, arcname=arcname)
+    for media in files:
+        media.unlink(missing_ok=True)
 
     if zip_path.stat().st_size > max_bytes:
         raise DownloadError("TOO_LARGE", "El archivo supera el tamano maximo permitido.")
