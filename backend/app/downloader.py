@@ -67,7 +67,16 @@ BLOCKED_HINTS = (
     "failed to extract any player response",
     "requested format is not available",
     "unable to extract",
+    "no player url available",
+    "unable to download webpage",
     "sign in to confirm",
+)
+RATE_LIMIT_HINTS = (
+    "http error 429",
+    "too many requests",
+    "rate limit",
+    "rate-limited",
+    "rate limited",
 )
 YOUTUBE_ALT_CLIENTS = ["web_embedded", "tv_simply", "android_vr", "mweb"]
 YOUTUBE_ATTEMPTS: tuple[tuple[str, dict], ...] = (
@@ -80,12 +89,47 @@ YOUTUBE_ATTEMPTS: tuple[tuple[str, dict], ...] = (
             "extractor_args": {"youtube": {"player_client": list(YOUTUBE_ALT_CLIENTS)}},
         },
     ),
+    (
+        "web_embedded-no-webpage",
+        {
+            "source_address": "0.0.0.0",
+            "extractor_args": {
+                "youtube": {
+                    "player_skip": ["webpage"],
+                    "player_client": ["web_embedded"],
+                }
+            },
+        },
+    ),
 )
 YOUTUBE_FALLBACK_HINTS = (
     *BLOCKED_HINTS,
     "forbidden",
     "player response",
 )
+RATE_LIMIT_MESSAGE = (
+    "YouTube limito temporalmente las descargas desde este servidor (HTTP 429). "
+    "Espera unos minutos antes de reintentar."
+)
+
+
+class _AttemptLogger:
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def debug(self, message: str) -> None:
+        ytdlp_logger.debug(message)
+
+    def info(self, message: str) -> None:
+        ytdlp_logger.info(message)
+
+    def warning(self, message: str) -> None:
+        self.messages.append(str(message))
+        ytdlp_logger.warning(message)
+
+    def error(self, message: str) -> None:
+        self.messages.append(str(message))
+        ytdlp_logger.error(message)
 
 
 class DownloadError(Exception):
@@ -156,12 +200,18 @@ def download_media(
     }
 
     is_youtube = platform_name(url) == "YouTube"
-    attempts = YOUTUBE_ATTEMPTS if is_youtube else (("default", {}),)
+    strategies = list(YOUTUBE_ATTEMPTS) if is_youtube else [("default", {})]
     info = None
     extraction_error: Exception | None = None
-    for index, (strategy, overrides) in enumerate(attempts):
+    rate_limited = False
+    tried: set[str] = set()
+    index = 0
+    while index < len(strategies):
+        strategy, overrides = strategies[index]
+        tried.add(strategy)
+        attempt_logger = _AttemptLogger()
         try:
-            with yt_dlp.YoutubeDL({**opts, **overrides}) as ydl:
+            with yt_dlp.YoutubeDL({**opts, **overrides, "logger": attempt_logger}) as ydl:
                 info = ydl.extract_info(url, download=True)
             extraction_error = None
             if strategy != "default":
@@ -171,19 +221,31 @@ def download_media(
             raise
         except Exception as exc:
             extraction_error = exc
-            if not (
-                is_youtube
-                and index < len(attempts) - 1
-                and _needs_youtube_fallback(exc)
-            ):
+            attempt_rate_limited = _is_rate_limit_text(str(exc)) or _is_rate_limit_messages(
+                attempt_logger.messages
+            )
+            if attempt_rate_limited:
+                rate_limited = True
+                logger.warning("youtube.rate_limited strategy=%s", strategy)
+            if not is_youtube:
+                break
+            if not attempt_rate_limited and not _needs_youtube_fallback(exc):
                 break
             logger.warning(
                 "youtube.attempt_failed strategy=%s error=%s",
                 strategy,
                 exc,
             )
+            next_index = index + 1
+            if attempt_rate_limited and "web_embedded-no-webpage" not in tried:
+                next_index = _strategy_index(strategies, "web_embedded-no-webpage")
+            if next_index >= len(strategies) or strategies[next_index][0] in tried:
+                break
             _clear_temp_dir(dest)
+            index = next_index
     if extraction_error is not None:
+        if rate_limited:
+            raise DownloadError("PLATFORM_BLOCKED", RATE_LIMIT_MESSAGE) from extraction_error
         from app.image_fallback import download_public_images, looks_like_image_post
 
         if looks_like_image_post(extraction_error):
@@ -310,6 +372,22 @@ def _media_type(path: Path) -> str:
 def _needs_youtube_fallback(exc: Exception) -> bool:
     text = str(exc).lower()
     return any(hint in text for hint in YOUTUBE_FALLBACK_HINTS)
+
+
+def _is_rate_limit_text(text: str) -> bool:
+    lowered = text.lower()
+    return any(hint in lowered for hint in RATE_LIMIT_HINTS)
+
+
+def _is_rate_limit_messages(messages: list[str]) -> bool:
+    return any(_is_rate_limit_text(message) for message in messages)
+
+
+def _strategy_index(strategies: list[tuple[str, dict]], label: str) -> int:
+    for position, (name, _overrides) in enumerate(strategies):
+        if name == label:
+            return position
+    return len(strategies)
 
 
 def _clear_temp_dir(dest: Path) -> None:

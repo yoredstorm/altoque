@@ -104,6 +104,22 @@ def test_permanent_error_is_not_retried_into_success(tmp_path: Path):
     assert calls["count"] == 1
 
 
+def test_platform_blocked_is_not_retried(tmp_path: Path):
+    calls = {"count": 0}
+
+    def blocked(url: str, dest: Path) -> DownloadResult:
+        calls["count"] += 1
+        raise DownloadError("PLATFORM_BLOCKED", "YouTube limito las descargas (HTTP 429)")
+
+    client = _client(tmp_path, blocked)
+    response = client.post(
+        "/api/download",
+        json={"url": "https://www.youtube.com/shorts/BhZRoQxrUzM"},
+    )
+    assert response.status_code == 503
+    assert calls["count"] == 1
+
+
 def test_rejects_profile_urls():
     try:
         extract_and_validate_url("https://www.instagram.com/nasa/")
