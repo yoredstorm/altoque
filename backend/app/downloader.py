@@ -2,20 +2,17 @@ from __future__ import annotations
 
 import logging
 import mimetypes
-import shutil
 import threading
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.adapters import platform_name
 from app.config import settings
 from app.filenames import safe_download_name
 from app.media import needs_transcode, probe_media, transcode_to_mp4
 
 ProgressFn = Callable[[str, int | None], None]
-logger = logging.getLogger("altoque.downloader")
 ytdlp_logger = logging.getLogger("altoque.ytdlp")
 
 # Prefer the best H.264 video plus AAC/M4A audio so the merged MP4 needs no transcode.
@@ -60,76 +57,9 @@ BLOCKED_HINTS = (
     "http error 429",
     "http error 403",
     "rate limit",
-    "video unavailable",
-    "this content isn't available",
-    "this content isn’t available",
-    "not available on this app",
-    "failed to extract any player response",
-    "requested format is not available",
-    "unable to extract",
-    "no player url available",
-    "unable to download webpage",
+    "rate-limited",
     "sign in to confirm",
 )
-RATE_LIMIT_HINTS = (
-    "http error 429",
-    "too many requests",
-    "rate limit",
-    "rate-limited",
-    "rate limited",
-)
-YOUTUBE_ALT_CLIENTS = ["web_embedded", "tv_simply", "android_vr", "mweb"]
-YOUTUBE_ATTEMPTS: tuple[tuple[str, dict], ...] = (
-    ("default", {}),
-    ("ipv4", {"source_address": "0.0.0.0"}),
-    (
-        "alt-clients-ipv4",
-        {
-            "source_address": "0.0.0.0",
-            "extractor_args": {"youtube": {"player_client": list(YOUTUBE_ALT_CLIENTS)}},
-        },
-    ),
-    (
-        "web_embedded-no-webpage",
-        {
-            "source_address": "0.0.0.0",
-            "extractor_args": {
-                "youtube": {
-                    "player_skip": ["webpage"],
-                    "player_client": ["web_embedded"],
-                }
-            },
-        },
-    ),
-)
-YOUTUBE_FALLBACK_HINTS = (
-    *BLOCKED_HINTS,
-    "forbidden",
-    "player response",
-)
-RATE_LIMIT_MESSAGE = (
-    "YouTube limito temporalmente las descargas desde este servidor (HTTP 429). "
-    "Espera unos minutos antes de reintentar."
-)
-
-
-class _AttemptLogger:
-    def __init__(self) -> None:
-        self.messages: list[str] = []
-
-    def debug(self, message: str) -> None:
-        ytdlp_logger.debug(message)
-
-    def info(self, message: str) -> None:
-        ytdlp_logger.info(message)
-
-    def warning(self, message: str) -> None:
-        self.messages.append(str(message))
-        ytdlp_logger.warning(message)
-
-    def error(self, message: str) -> None:
-        self.messages.append(str(message))
-        ytdlp_logger.error(message)
 
 
 class DownloadError(Exception):
@@ -199,56 +129,15 @@ def download_media(
         "progress_hooks": [hook],
     }
 
-    is_youtube = platform_name(url) == "YouTube"
-    strategies = list(YOUTUBE_ATTEMPTS) if is_youtube else [("default", {})]
-    info = None
-    extraction_error: Exception | None = None
-    rate_limited = False
-    tried: set[str] = set()
-    index = 0
-    while index < len(strategies):
-        strategy, overrides = strategies[index]
-        tried.add(strategy)
-        attempt_logger = _AttemptLogger()
-        try:
-            with yt_dlp.YoutubeDL({**opts, **overrides, "logger": attempt_logger}) as ydl:
-                info = ydl.extract_info(url, download=True)
-            extraction_error = None
-            if strategy != "default":
-                logger.info("youtube.fallback_ok strategy=%s", strategy)
-            break
-        except DownloadError:
-            raise
-        except Exception as exc:
-            extraction_error = exc
-            attempt_rate_limited = _is_rate_limit_text(str(exc)) or _is_rate_limit_messages(
-                attempt_logger.messages
-            )
-            if attempt_rate_limited:
-                rate_limited = True
-                logger.warning("youtube.rate_limited strategy=%s", strategy)
-            if not is_youtube:
-                break
-            if not attempt_rate_limited and not _needs_youtube_fallback(exc):
-                break
-            logger.warning(
-                "youtube.attempt_failed strategy=%s error=%s",
-                strategy,
-                exc,
-            )
-            next_index = index + 1
-            if attempt_rate_limited and "web_embedded-no-webpage" not in tried:
-                next_index = _strategy_index(strategies, "web_embedded-no-webpage")
-            if next_index >= len(strategies) or strategies[next_index][0] in tried:
-                break
-            _clear_temp_dir(dest)
-            index = next_index
-    if extraction_error is not None:
-        if rate_limited:
-            raise DownloadError("PLATFORM_BLOCKED", RATE_LIMIT_MESSAGE) from extraction_error
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except DownloadError:
+        raise
+    except Exception as exc:
         from app.image_fallback import download_public_images, looks_like_image_post
 
-        if looks_like_image_post(extraction_error):
+        if looks_like_image_post(exc):
             try:
                 report("Buscando imagenes publicas...", 20)
                 return download_public_images(url, dest, max_bytes, cancel_event=cancel_event)
@@ -256,7 +145,7 @@ def download_media(
                 raise
             except Exception as image_exc:
                 raise _map_extract_error(image_exc) from image_exc
-        raise _map_extract_error(extraction_error) from extraction_error
+        raise _map_extract_error(exc) from exc
 
     files = _collect_media_files(dest)
     if not files:
@@ -367,44 +256,6 @@ def _collect_media_files(dest: Path) -> list[Path]:
 def _media_type(path: Path) -> str:
     guessed, _ = mimetypes.guess_type(path.name)
     return guessed or "application/octet-stream"
-
-
-def _needs_youtube_fallback(exc: Exception) -> bool:
-    text = str(exc).lower()
-    return any(hint in text for hint in YOUTUBE_FALLBACK_HINTS)
-
-
-def _is_rate_limit_text(text: str) -> bool:
-    lowered = text.lower()
-    return any(hint in lowered for hint in RATE_LIMIT_HINTS)
-
-
-def _is_rate_limit_messages(messages: list[str]) -> bool:
-    return any(_is_rate_limit_text(message) for message in messages)
-
-
-def _strategy_index(strategies: list[tuple[str, dict]], label: str) -> int:
-    for position, (name, _overrides) in enumerate(strategies):
-        if name == label:
-            return position
-    return len(strategies)
-
-
-def _clear_temp_dir(dest: Path) -> None:
-    try:
-        children = list(dest.iterdir())
-    except OSError:
-        return
-    for child in children:
-        if child.name.startswith("."):
-            continue
-        try:
-            if child.is_dir():
-                shutil.rmtree(child, ignore_errors=True)
-            else:
-                child.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def _map_extract_error(exc: Exception) -> DownloadError:

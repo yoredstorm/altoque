@@ -2,11 +2,16 @@ import ipaddress
 import re
 from urllib.parse import urlparse
 
-from app.adapters import adapter_for_url, is_youtube_short
+from app.adapters import adapter_for_url
 from app.normalize import normalize_url
 
 URL_RE = re.compile(r"https://[^\s<>\"']+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,);]!?>\"'"
+YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
+
+
+def _host_matches(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
 class UrlGuardError(Exception):
@@ -59,14 +64,12 @@ def extract_and_validate_url(raw: str) -> str:
     if parsed.port not in (None, 443):
         raise UrlGuardError("INVALID_URL", "El enlace no es valido.")
 
+    if _host_matches(host, YOUTUBE_HOSTS):
+        raise UrlGuardError("UNSUPPORTED_HOST", "YouTube no esta disponible por el momento.")
+
     adapter = adapter_for_url(candidate)
     if not adapter:
         raise UrlGuardError("UNSUPPORTED_HOST", "Esa red no esta soportada.")
-
-    if host.endswith("youtube.com") or host.endswith("youtu.be") or host.endswith("youtube-nocookie.com"):
-        if host.endswith("youtu.be") or not is_youtube_short(candidate):
-            if "/shorts/" not in parsed.path.lower():
-                raise UrlGuardError("UNSUPPORTED_HOST", "Solo se aceptan YouTube Shorts.")
 
     if not adapter.is_publication(candidate):
         raise UrlGuardError("INVALID_URL", "Pega el enlace de una publicacion concreta.")

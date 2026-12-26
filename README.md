@@ -1,6 +1,6 @@
 # Al Toque
 
-Descargador web de un solo boton para videos e imagenes publicas autorizadas de TikTok, Instagram, Facebook, X, Threads, YouTube Shorts, Pinterest, Reddit, Vimeo y Bluesky.
+Descargador web de un solo boton para videos e imagenes publicas autorizadas de TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky.
 
 La complejidad vive en el motor. La interfaz sigue siendo una sola pantalla: **Un toque. El reel queda tuyo.**
 
@@ -79,7 +79,7 @@ Esta version esta pensada para **una sola instancia**. Los trabajos viven en mem
 
 - Solo enlaces `https` de publicaciones concretas en las redes soportadas
 - Solo contenido publico
-- YouTube limitado a Shorts
+- YouTube queda fuera de alcance temporalmente (bloqueo de IP de datacenter); sus enlaces se rechazan con un mensaje claro
 - Tope configurable de 150 MB, duracion, cola y concurrencia
 - Los archivos temporales se limpian al expirar el trabajo o al reiniciar
 - No se evaden DRM, logins, contenidos privados ni restricciones de las plataformas
@@ -88,7 +88,7 @@ Esta version esta pensada para **una sola instancia**. Los trabajos viven en mem
 
 `GET /api/metrics` responde solo si `METRICS_TOKEN` esta definido y se envia `X-Metrics-Token`.
 
-Los logs salen por stderr con fecha, nivel, modulo y contexto (`job=<id>`, plataforma, codigo de error, detalle de yt-dlp y pico de RSS del worker). Con `LOG_LEVEL=DEBUG` se agrega el detalle interno de yt-dlp. YouTube usa `deno` + `yt-dlp-ejs` (instalados por `requirements.txt`) para resolver los retos JavaScript; si falta el runtime, los logs lo muestran como warning.
+Los logs salen por stderr con fecha, nivel, modulo y contexto (`job=<id>`, plataforma, codigo de error, detalle de yt-dlp y pico de RSS del worker). Con `LOG_LEVEL=DEBUG` se agrega el detalle interno de yt-dlp. YouTube no forma parte del alcance actual.
 
 Para revisar extractores con enlaces propios o autorizados:
 

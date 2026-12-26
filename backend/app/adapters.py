@@ -82,12 +82,6 @@ ADAPTERS: tuple[PlatformAdapter, ...] = (
         capabilities={"video": "yt-dlp", "image": "public-page", "carousel": "public-page"},
     ),
     PlatformAdapter(
-        name="YouTube",
-        suffixes=("youtube.com", "youtu.be", "youtube-nocookie.com"),
-        publication_patterns=(re.compile(r"/shorts/[\w-]+", re.I),),
-        capabilities={"short": "yt-dlp"},
-    ),
-    PlatformAdapter(
         name="Pinterest",
         suffixes=("pinterest.com", "pin.it"),
         publication_patterns=(
@@ -131,15 +125,6 @@ def adapter_for_url(url: str) -> PlatformAdapter | None:
 def platform_name(url: str) -> str:
     adapter = adapter_for_url(url)
     return adapter.name if adapter else "Enlace"
-
-
-def is_youtube_short(url: str) -> bool:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    path = parsed.path.lower()
-    if host.endswith("youtube.com") or host.endswith("youtube-nocookie.com"):
-        return path.startswith("/shorts/")
-    return False
 
 
 def canonical_key(url: str) -> str:

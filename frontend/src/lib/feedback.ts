@@ -7,7 +7,6 @@ export function detectPlatform(url: string): string {
   }
   if (host.endsWith("x.com") || host.endsWith("twitter.com")) return "X";
   if (host.endsWith("threads.net") || host.endsWith("threads.com")) return "Threads";
-  if (host.endsWith("youtube.com") || host.endsWith("youtu.be")) return "YouTube";
   if (host.endsWith("pinterest.com") || host.endsWith("pin.it")) return "Pinterest";
   if (host.endsWith("reddit.com") || host.endsWith("redd.it")) return "Reddit";
   if (host.endsWith("vimeo.com")) return "Vimeo";

@@ -38,6 +38,22 @@ def test_download_rejects_missing_url(tmp_path: Path):
     assert response.status_code == 422
 
 
+def test_download_rejects_youtube_with_clear_message(tmp_path: Path):
+    def should_not_run(url: str, dest: Path) -> DownloadResult:
+        raise AssertionError("El downloader no debe ejecutarse para YouTube")
+
+    client = _client(tmp_path, downloader=should_not_run)
+    response = client.post(
+        "/api/download",
+        json={"url": "https://www.youtube.com/shorts/abcdefghijk"},
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error"] == "UNSUPPORTED_HOST"
+    assert "YouTube" in body["message"]
+    assert "disponible" in body["message"]
+
+
 def test_download_returns_file_from_downloader(tmp_path: Path):
     media = tmp_path / "clip.mp4"
     media.write_bytes(b"fake-video-bytes")

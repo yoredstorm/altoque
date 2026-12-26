@@ -58,7 +58,7 @@ La presencia del dominio no certifica la plataforma.
 | Facebook | yt-dlp | limitado | no certificado | igual |
 | X | yt-dlp | yt-dlp | n/a | igual |
 | Threads | yt-dlp | pagina publica | pagina publica | igual |
-| YouTube Shorts | yt-dlp | n/a | n/a | solo `/shorts/` |
+| YouTube | — | — | — | fuera de alcance temporalmente: bloqueo de IP de datacenter |
 | Pinterest | yt-dlp | yt-dlp | n/a | igual |
 | Reddit | yt-dlp | yt-dlp | n/a | igual |
 | Vimeo | yt-dlp | n/a | n/a | igual |
@@ -79,9 +79,7 @@ No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pru
 
 - Revisar `/api/health` y, con token, `/api/metrics` (incluye `apiRssMb`, `workerLastRssMb` y `workerPeakRssMb`).
 - Los logs de la API incluyen `job=<id>`, plataforma, codigo, mensaje, detalle encadenado del error de yt-dlp/worker y pico de RSS. Subir `LOG_LEVEL=DEBUG` solo para diagnosticar un caso puntual.
-- YouTube depende de `deno==2.9.10` y `yt-dlp-ejs==0.9.0` en `requirements.txt`; sin ellos yt-dlp omite formatos y puede fallar la descarga. Si el primer intento devuelve `Video unavailable`/`403`, el downloader reintenta con IPv4 y luego con clientes alternativos (`web_embedded`, `tv_simply`, `android_vr`, `mweb`); los intentos quedan en el log como `youtube.attempt_failed` / `youtube.fallback_ok`.
-- Si YouTube responde `HTTP 429` (rate limit por IP), el downloader salta directo a `web_embedded` con `player_skip=webpage` (evita la pagina que devolvio 429), registra `youtube.rate_limited`, y si tambien falla devuelve `PLATFORM_BLOCKED` sin reintentos adicionales.
-- Si el error final es `PLATFORM_BLOCKED`, la IP de Render sigue limitada o bloqueada por la plataforma (captcha, verificacion o rate-limit); conviene esperar unos minutos, probar otra IP/salida (proxy) o cookies, porque el video si puede estar disponible desde una IP residencial.
+- YouTube quedo fuera de alcance temporalmente por el bloqueo de IP de datacenter (HTTP 429 / contenido no disponible en Render). Sus enlaces se rechazan con `UNSUPPORTED_HOST` y el mensaje "YouTube no esta disponible por el momento."; no se instalan `deno` ni `yt-dlp-ejs` mientras este fuera.
 - Programar `backend/scripts/check_extractors.py` con `ALTOQUE_SAMPLE_URLS` autorizadas.
 - Actualizar `yt-dlp` en un entorno de prueba, correr pytest y una muestra autorizada, y conservar la version anterior para rollback.
 - Rotar `METRICS_TOKEN` si se expone.

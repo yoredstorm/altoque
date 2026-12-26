@@ -28,7 +28,6 @@ def test_strips_trailing_punctuation_from_extracted_url():
         "https://twitter.com/user/status/1234567890",
         "https://www.threads.net/@user/post/AbCdEf",
         "https://www.threads.com/@user/post/AbCdEf",
-        "https://www.youtube.com/shorts/abcdefghijk",
         "https://www.pinterest.com/pin/123456789/",
         "https://www.reddit.com/r/pics/comments/abc123/title/",
         "https://vimeo.com/123456789",
@@ -71,10 +70,29 @@ def test_rejects_empty_clipboard_text():
     assert exc.value.code == "INVALID_URL"
 
 
-def test_rejects_long_youtube_videos():
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/shorts/abcdefghijk",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtu.be/abcdefghijk",
+        "https://m.youtube.com/shorts/abcdefghijk",
+        "https://www.youtube-nocookie.com/shorts/abcdefghijk",
+    ],
+)
+def test_rejects_youtube_urls_temporarily_with_clear_message(url: str):
     with pytest.raises(UrlGuardError) as exc:
-        extract_and_validate_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        extract_and_validate_url(url)
     assert exc.value.code == "UNSUPPORTED_HOST"
+    assert "YouTube" in exc.value.message
+    assert "disponible" in exc.value.message
+
+
+def test_hosts_that_only_resemble_youtube_are_rejected_generically():
+    with pytest.raises(UrlGuardError) as exc:
+        extract_and_validate_url("https://notyoutube.com/shorts/abcdefghijk")
+    assert exc.value.code == "UNSUPPORTED_HOST"
+    assert "YouTube" not in exc.value.message
 
 
 def test_extracts_multiple_supported_urls():

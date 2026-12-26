@@ -9,6 +9,11 @@ describe("detectPlatform", () => {
     expect(detectPlatform("https://x.com/user/status/1")).toBe("X");
     expect(detectPlatform("https://www.threads.net/@user/post/abc")).toBe("Threads");
   });
+
+  it("does not label YouTube as an available platform", () => {
+    expect(detectPlatform("https://www.youtube.com/shorts/abc")).toBe("Enlace");
+    expect(detectPlatform("https://youtu.be/abc")).toBe("Enlace");
+  });
 });
 
 describe("formatBytes", () => {
