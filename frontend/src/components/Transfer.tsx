@@ -47,8 +47,17 @@ export function Transfer({ job }: { job: JobHandle }) {
     );
   return (
     <div className="transfer">
-      <QRCodeSVG value={link} marginSize={4} size={172} title="Escanea para recibir el archivo" />
-      <small>{status}</small>
+      <div className="transfer-print">
+        <QRCodeSVG
+          value={link}
+          marginSize={4}
+          size={172}
+          bgColor="#f3efe6"
+          fgColor="#1c1612"
+          title="Escanea para recibir el archivo"
+        />
+        <small>{status}</small>
+      </div>
       <button
         className="text-btn"
         onClick={() => {

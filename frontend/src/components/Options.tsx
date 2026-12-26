@@ -9,11 +9,19 @@ export default function Options({ choose, close }: { choose: (mode: Mode) => voi
   return (
     <dialog className="options" ref={dialog} onCancel={close} aria-label="Opciones de descarga">
       <strong>Pegar y descargar</strong>
-      <button onClick={() => choose("auto")}>Original · video o foto</button>
-      <button onClick={() => choose("compact")}>Video · hasta 720p</button>
-      <button onClick={() => choose("audio")}>Solo audio · M4A</button>
+      <div className="options-sheet">
+        <button type="button" onClick={() => choose("auto")}>
+          Original · video o foto
+        </button>
+        <button type="button" onClick={() => choose("compact")}>
+          Video · hasta 720p
+        </button>
+        <button type="button" onClick={() => choose("audio")}>
+          Solo audio · M4A
+        </button>
+      </div>
       <small>Según disponibilidad en la publicación.</small>
-      <button className="text-btn" onClick={close}>
+      <button type="button" className="text-btn" onClick={close}>
         Cancelar
       </button>
     </dialog>

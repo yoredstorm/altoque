@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, type CSSProperties } from "react";
 import type { DownloadPart } from "../lib/download";
 
 function ArtPreview({ item, controls = false }: { item: DownloadPart; controls?: boolean }) {
@@ -31,6 +31,13 @@ type Props = {
   onOpen?: (index: number) => void;
 };
 
+function developValue(busy: boolean | undefined, percent: number | null | undefined, ready: boolean) {
+  if (ready) return 100;
+  if (!busy) return 0;
+  if (percent == null) return 18;
+  return Math.min(100, Math.max(0, percent));
+}
+
 export default function MediaStack({
   items = [],
   count = 0,
@@ -44,53 +51,64 @@ export default function MediaStack({
   const audio = first?.type.startsWith("audio/");
   const playable = first?.type.startsWith("video/");
   const picture = first?.type.startsWith("image/");
+  const ready = Boolean(!busy && items.length);
+  const developing = Boolean(busy);
+  const indeterminate = Boolean(busy && percent == null);
   const artwork = (
     <>
       <span className="print print-left" data-item={items[1] ? 1 : undefined}>
-        {items[1] && <ArtPreview item={items[1]} />}
+        <span className="print-emulsion">{items[1] && <ArtPreview item={items[1]} />}</span>
       </span>
       <span
         className={`print print-right${!items[2] && missing.length ? " print-missing" : ""}`}
         data-item={items[2] ? 2 : undefined}
       >
-        {items[2] ? (
-          <ArtPreview item={items[2]} />
-        ) : missing.length ? (
-          <span className="missing-art">!</span>
-        ) : (
-          <span className="print-lines" />
-        )}
+        <span className="print-emulsion">
+          {items[2] ? (
+            <ArtPreview item={items[2]} />
+          ) : missing.length ? (
+            <span className="missing-art">!</span>
+          ) : null}
+        </span>
       </span>
       <span className={`print print-reel${audio ? " print-audio" : ""}`}>
-        {first && <ArtPreview item={first} />}
-        {audio ? (
-          <span className="audio-mark">
-            {[15, 35, 58, 32, 72, 44, 22].map((h, i) => (
-              <i key={i} style={{ height: h + "%" }} />
-            ))}
-          </span>
-        ) : picture ? null : (
-          <span className="play-mark" />
-        )}
-        {count > 1 && <span className="stack-count">×{count}</span>}
-        {busy && percent != null && <span className="art-progress">{Math.round(percent)}%</span>}
-        {!audio && !picture && <span className="film-track" />}
-        {first && !busy && (
-          <span className="art-type">
-            {audio ? "Audio" : playable ? "Video" : picture ? "Foto" : "Archivo"}
-          </span>
-        )}
+        <span className="print-emulsion">
+          {first && <ArtPreview item={first} />}
+          {audio ? (
+            <span className="audio-mark">
+              {[15, 35, 58, 32, 72, 44, 22].map((h, i) => (
+                <i key={i} style={{ height: h + "%" }} />
+              ))}
+            </span>
+          ) : picture ? null : (
+            <span className="play-mark" />
+          )}
+          {count > 1 && <span className="stack-count">×{count}</span>}
+          {busy && percent != null && <span className="art-progress">{Math.round(percent)}%</span>}
+          {!audio && !picture && <span className="film-track" />}
+          {first && !busy && (
+            <span className="art-type">
+              {audio ? "Audio" : playable ? "Video" : picture ? "Foto" : "Archivo"}
+            </span>
+          )}
+        </span>
       </span>
       <span className="save-mark" />
     </>
   );
+  const stackProps = {
+    "data-partial": Boolean(partial),
+    "data-ready": ready,
+    "data-developing": developing,
+    "data-indeterminate": indeterminate,
+    style: { "--develop": developValue(busy, percent, ready) } as CSSProperties,
+  };
   if (onOpen)
     return (
       <button
         className="media-stack media-stack-active"
         type="button"
-        data-partial={Boolean(partial)}
-        data-ready={!busy}
+        {...stackProps}
         aria-label={busy ? "Ver cola de descargas" : "Abrir vista previa"}
         onClick={(event) =>
           onOpen(
@@ -103,7 +121,7 @@ export default function MediaStack({
       </button>
     );
   return (
-    <div className="media-stack" aria-hidden="true">
+    <div className="media-stack" aria-hidden="true" {...stackProps}>
       {artwork}
     </div>
   );
