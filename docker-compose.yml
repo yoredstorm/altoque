@@ -1,0 +1,19 @@
+services:
+  api:
+    build: ./backend
+    environment:
+      CORS_ORIGINS: http://localhost:8088,http://127.0.0.1:8088
+      MAX_BYTES: "157286400"
+      DOWNLOAD_TIMEOUT_SECONDS: "90"
+      RATE_LIMIT: 8/minute
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "8088:80"
+    depends_on:
+      - api
+    restart: unless-stopped

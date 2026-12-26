@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Syne", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --color-void: #07060a;
+  --color-ink: #f6f1ea;
+  --color-mute: #9a93a3;
+  --color-pulse: #ff3d6e;
+  --color-ok: #3dffb0;
+  --color-warn: #ffb020;
+}
+
+html,
+body,
+#root {
+  min-height: 100dvh;
+}
+
+body {
+  margin: 0;
+  background: var(--color-void);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.paste-btn {
+  animation: pulse-ring 2.4s ease-out infinite;
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 61, 110, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 22px rgba(255, 61, 110, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 61, 110, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paste-btn {
+    animation: none;
+  }
+
+  .paste-btn,
+  button {
+    transition: none;
+  }
+}
