@@ -189,6 +189,13 @@ def download_media(
             report("Preparando archivo...", 92)
 
     report("Detectando contenido...", 4)
+    if mode != "audio" and _is_instagram(url):
+        public_video = _instagram_public_video_fallback(
+            url, dest, max_bytes, cancel_event, report, mode
+        )
+        if public_video is not None:
+            return public_video
+
     opts = {
         "outtmpl": str(dest / "%(id)s.%(ext)s"),
         "format": FORMAT_SELECTOR,
@@ -258,11 +265,6 @@ def download_media(
                         raise
                     except Exception as image_exc:
                         raise _map_extract_error(image_exc) from image_exc
-                fallback = _instagram_public_video_fallback(
-                    url, dest, max_bytes, cancel_event, report, mode
-                )
-                if fallback is not None:
-                    return fallback
                 raise _map_extract_error(retry_exc) from retry_exc
         else:
             raise _map_extract_error(exc) from exc
@@ -403,8 +405,10 @@ def _instagram_public_video_fallback(
         return download_public_instagram_video(
             url, dest, max_bytes, cancel_event=cancel_event
         )
-    except DownloadError:
-        raise
+    except DownloadError as exc:
+        if exc.code in {"CANCELLED", "TOO_LARGE"}:
+            raise
+        return None
     except Exception:
         return None
 
@@ -413,7 +417,7 @@ def _map_extract_error(exc: Exception) -> DownloadError:
     text = str(exc).lower()
     if "requested format is not available" in text:
         return DownloadError(
-            "DOWNLOAD_FAILED",
+            "NO_AUDIO_FORMAT",
             "No se encontro un formato descargable con audio.",
         )
     if any(hint in text for hint in BLOCKED_HINTS):

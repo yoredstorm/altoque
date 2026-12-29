@@ -104,6 +104,26 @@ def test_permanent_error_is_not_retried_into_success(tmp_path: Path):
     assert calls["count"] == 1
 
 
+def test_missing_audio_format_is_not_retried(tmp_path: Path):
+    calls = {"count": 0}
+
+    def no_audio(url: str, dest: Path) -> DownloadResult:
+        calls["count"] += 1
+        raise DownloadError(
+            "NO_AUDIO_FORMAT",
+            "No se encontro un formato descargable con audio.",
+        )
+
+    client = _client(tmp_path, no_audio)
+    response = client.post(
+        "/api/download",
+        json={"url": "https://www.instagram.com/reel/DhhAmnph623/"},
+    )
+    assert response.status_code == 502
+    assert calls["count"] == 1
+    assert "audio" in response.json()["message"].lower()
+
+
 def test_platform_blocked_is_not_retried(tmp_path: Path):
     calls = {"count": 0}
 

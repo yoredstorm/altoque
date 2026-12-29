@@ -46,6 +46,7 @@ def test_downloader_returns_loose_files_instead_of_zip(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
     monkeypatch.setattr(downloader, "probe_media", lambda _path: {})
+    monkeypatch.setattr(downloader, "_instagram_public_video_fallback", lambda *_args, **_kwargs: None)
 
     result = downloader.download_media(INSTAGRAM_URL, dest, 1024 * 1024, progress=None)
 

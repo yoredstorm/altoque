@@ -174,6 +174,7 @@ def test_downloader_forces_ipv4(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
     monkeypatch.setattr(downloader, "probe_media", lambda _path: {})
+    monkeypatch.setattr(downloader, "_instagram_public_video_fallback", lambda *_args, **_kwargs: None)
 
     downloader.download_media(
         "https://www.instagram.com/reel/DhhAmnph623/",
@@ -213,6 +214,7 @@ def test_downloader_retries_instagram_without_impersonation(tmp_path: Path, monk
 
     monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
     monkeypatch.setattr(downloader, "probe_media", lambda _path: {})
+    monkeypatch.setattr(downloader, "_instagram_public_video_fallback", lambda *_args, **_kwargs: None)
 
     result = downloader.download_media(
         "https://www.instagram.com/reel/Dhg299IsC5y/",
@@ -247,7 +249,7 @@ def test_downloader_does_not_retry_format_error_for_other_platforms(tmp_path: Pa
         downloader.download_media("https://www.tiktok.com/@a/video/1", tmp_path, 1024)
 
     assert len(calls) == 1
-    assert error.value.code == "DOWNLOAD_FAILED"
+    assert error.value.code == "NO_AUDIO_FORMAT"
     assert "audio" in error.value.message.lower()
 
 
@@ -268,5 +270,5 @@ def test_map_extract_error_maps_missing_audio_format_clearly():
     mapped = downloader._map_extract_error(
         yt_dlp.utils.ExtractorError("Requested format is not available")
     )
-    assert mapped.code == "DOWNLOAD_FAILED"
+    assert mapped.code == "NO_AUDIO_FORMAT"
     assert "audio" in mapped.message.lower()

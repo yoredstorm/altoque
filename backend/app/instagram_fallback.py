@@ -2,38 +2,28 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import re
 import threading
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request
 
 from app.filenames import stamp_download_name
-from app.image_fallback import (
-    GOOGLEBOT_UA,
-    _assert_fetch_target,
-    _opener,
-)
+from app.image_fallback import GOOGLEBOT_UA, _assert_fetch_target
 from app.media import probe_media
 
 ALLOWED_VIDEO_HOST_SUFFIXES = ("cdninstagram.com", "fbcdn.net")
 PAGE_READ_LIMIT = 2 * 1024 * 1024
+NO_AUDIO_MESSAGE = "No se encontro un formato descargable con audio."
+logger = logging.getLogger("altoque.instagram")
 
 
 def extract_instagram_progressive_video(page: str, url: str) -> dict | None:
-    code_match = re.search(r"/(?:p|reel|tv)/([\w-]+)", url)
-    code = code_match.group(1) if code_match else None
+    code = _shortcode(url)
     if not code:
         return None
-    normalized = html.unescape(page.replace("\\/", "/"))
-    for block in re.findall(r"<script[^>]*>(.*?)</script>", normalized, re.DOTALL):
-        if code not in block or "video_versions" not in block:
-            continue
-        try:
-            data = json.loads(block)
-        except json.JSONDecodeError:
-            continue
-        found = _find_progressive_video(data, code)
+    for payload in _iter_json_payloads(page):
+        found = _find_progressive_video(payload, code)
         if found:
             return found
     return None
@@ -51,13 +41,43 @@ def download_public_instagram_video(
     if cancel_event and cancel_event.is_set():
         raise DownloadError("CANCELLED", "La descarga se cancelo.")
 
-    page = _fetch_public_page(url)
-    extracted = extract_instagram_progressive_video(page, url)
+    extracted = None
+    last_status = None
+    saw_versions = False
+    saw_audio_flag = False
+    for page_url, strategy in _page_attempts(url):
+        if cancel_event and cancel_event.is_set():
+            raise DownloadError("CANCELLED", "La descarga se cancelo.")
+        try:
+            page, status = _fetch_public_page(page_url, strategy)
+        except Exception as exc:
+            from app.downloader import DownloadError
+
+            if isinstance(exc, DownloadError) and exc.code in {"CANCELLED", "TOO_LARGE"}:
+                raise
+            logger.warning(
+                "instagram.fallback.fetch_failed url=%s strategy=%s error=%s",
+                page_url,
+                strategy,
+                exc,
+            )
+            continue
+        last_status = status
+        saw_versions = saw_versions or ("video_versions" in page)
+        saw_audio_flag = saw_audio_flag or ('"has_audio":true' in page.replace(" ", "").lower())
+        extracted = extract_instagram_progressive_video(page, url)
+        if extracted:
+            break
+
     if not extracted:
-        raise DownloadError(
-            "DOWNLOAD_FAILED",
-            "No se encontro un formato descargable con audio.",
+        logger.warning(
+            "instagram.fallback.miss url=%s status=%s video_versions=%s has_audio=%s",
+            url,
+            last_status,
+            saw_versions,
+            saw_audio_flag,
         )
+        raise DownloadError("NO_AUDIO_FORMAT", NO_AUDIO_MESSAGE)
 
     target = dest / f"{extracted['id']}.mp4"
     _download_video_to_file(extracted["url"], target, max_bytes, cancel_event)
@@ -65,10 +85,7 @@ def download_public_instagram_video(
     streams = probe.get("streams") or []
     if streams and not any(stream.get("codec_type") == "audio" for stream in streams):
         target.unlink(missing_ok=True)
-        raise DownloadError(
-            "DOWNLOAD_FAILED",
-            "No se encontro un formato descargable con audio.",
-        )
+        raise DownloadError("NO_AUDIO_FORMAT", NO_AUDIO_MESSAGE)
 
     title = extracted.get("title") or extracted["id"]
     filename = stamp_download_name(f"{Path(title).stem}.mp4")
@@ -77,6 +94,62 @@ def download_public_instagram_video(
         filename=filename,
         media_type=_media_type(target),
     )
+
+
+def _shortcode(url: str) -> str | None:
+    match = re.search(r"/(?:p|reel|tv)/([\w-]+)", url)
+    return match.group(1) if match else None
+
+
+def _page_attempts(url: str) -> list[tuple[str, str]]:
+    code = _shortcode(url)
+    pages = [url]
+    if code:
+        for candidate in (
+            f"https://www.instagram.com/reel/{code}/",
+            f"https://www.instagram.com/p/{code}/",
+        ):
+            if candidate not in pages:
+                pages.append(candidate)
+    attempts: list[tuple[str, str]] = []
+    for page in pages:
+        attempts.append((page, "chrome"))
+        attempts.append((page, "googlebot"))
+    return attempts
+
+
+def _iter_json_payloads(page: str):
+    normalized = html.unescape(page)
+    sources = re.findall(r"<script[^>]*>(.*?)</script>", normalized, re.DOTALL)
+    sources.append(normalized)
+    decoder = json.JSONDecoder()
+    seen: set[int] = set()
+    for source in sources:
+        text = source.strip()
+        if not text:
+            continue
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            payload = None
+        if payload is not None:
+            marker = id(payload)
+            if marker not in seen:
+                seen.add(marker)
+                yield payload
+            continue
+        idx = 0
+        while True:
+            start = text.find("{", idx)
+            if start < 0:
+                break
+            try:
+                payload, end = decoder.raw_decode(text, start)
+            except json.JSONDecodeError:
+                idx = start + 1
+                continue
+            yield payload
+            idx = max(end, start + 1)
 
 
 def _find_progressive_video(obj, code: str) -> dict | None:
@@ -113,27 +186,40 @@ def _allowed_video_url(url: str) -> bool:
     return any(host == suffix or host.endswith("." + suffix) for suffix in ALLOWED_VIDEO_HOST_SUFFIXES)
 
 
-def _fetch_public_page(url: str) -> str:
+def _curl_get(url: str, **kwargs):
+    from curl_cffi import requests as curl_requests
+
+    from app.downloader import _force_ipv4
+
+    _force_ipv4()
+    timeout = kwargs.pop("timeout", 20)
+    return curl_requests.get(url, timeout=timeout, allow_redirects=True, **kwargs)
+
+
+def _fetch_public_page(url: str, strategy: str) -> tuple[str, int]:
     from app.downloader import DownloadError
 
     _assert_fetch_target(url, allow_page=True)
-    request = Request(
-        url,
-        headers={
-            "User-Agent": GOOGLEBOT_UA,
+    kwargs: dict = {
+        "headers": {
             "Accept": "text/html",
             "Accept-Language": "en-US,en;q=0.9",
-        },
-    )
+        }
+    }
+    if strategy == "chrome":
+        kwargs["impersonate"] = "chrome"
+    else:
+        kwargs["headers"]["User-Agent"] = GOOGLEBOT_UA
     try:
-        with _opener().open(request, timeout=20) as response:
-            data = response.read(PAGE_READ_LIMIT)
+        response = _curl_get(url, timeout=20, **kwargs)
     except Exception as exc:
-        raise DownloadError(
-            "DOWNLOAD_FAILED",
-            "No se encontro un formato descargable con audio.",
-        ) from exc
-    return data.decode("utf-8", "replace")
+        raise DownloadError("NO_AUDIO_FORMAT", NO_AUDIO_MESSAGE) from exc
+    status = int(getattr(response, "status_code", 0) or 0)
+    text = getattr(response, "text", "") or ""
+    if not text:
+        content = getattr(response, "content", b"") or b""
+        text = content.decode("utf-8", "replace")
+    return text[:PAGE_READ_LIMIT], status
 
 
 def _download_video_to_file(
@@ -147,34 +233,44 @@ def _download_video_to_file(
     if not _allowed_video_url(url):
         raise DownloadError("DOWNLOAD_FAILED", "No se pudo descargar este enlace.")
     _assert_fetch_target(url, allow_page=False)
-    request = Request(
-        url,
-        headers={"User-Agent": GOOGLEBOT_UA, "Referer": "https://www.instagram.com/"},
-    )
     written = 0
     try:
-        with _opener().open(request, timeout=30) as response:
-            content_type = (response.headers.get("Content-Type") or "").lower()
-            if content_type and not (
-                content_type.startswith("video/")
-                or "octet-stream" in content_type
-                or content_type.startswith("binary/")
-            ):
-                raise ValueError("unexpected media type")
-            with target.open("wb") as handle:
-                while True:
-                    if cancel_event and cancel_event.is_set():
-                        raise DownloadError("CANCELLED", "La descarga se cancelo.")
-                    chunk = response.read(64 * 1024)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > max_bytes:
-                        raise DownloadError(
-                            "TOO_LARGE",
-                            "El archivo supera el tamano maximo permitido.",
-                        )
-                    handle.write(chunk)
+        response = _curl_get(
+            url,
+            timeout=30,
+            impersonate="chrome",
+            stream=True,
+            headers={"Referer": "https://www.instagram.com/"},
+        )
+        final_url = str(getattr(response, "url", url) or url)
+        if not _allowed_video_url(final_url):
+            raise ValueError("blocked video host")
+        status = int(getattr(response, "status_code", 0) or 0)
+        if status >= 400:
+            raise ValueError(f"http {status}")
+        headers = getattr(response, "headers", {}) or {}
+        content_type = str(headers.get("Content-Type") or headers.get("content-type") or "").lower()
+        if content_type and not (
+            content_type.startswith("video/")
+            or "octet-stream" in content_type
+            or content_type.startswith("binary/")
+        ):
+            raise ValueError("unexpected media type")
+        iterator = getattr(response, "iter_content", None)
+        chunks = iterator(64 * 1024) if callable(iterator) else [getattr(response, "content", b"") or b""]
+        with target.open("wb") as handle:
+            for chunk in chunks:
+                if cancel_event and cancel_event.is_set():
+                    raise DownloadError("CANCELLED", "La descarga se cancelo.")
+                if not chunk:
+                    continue
+                written += len(chunk)
+                if written > max_bytes:
+                    raise DownloadError(
+                        "TOO_LARGE",
+                        "El archivo supera el tamano maximo permitido.",
+                    )
+                handle.write(chunk)
     except DownloadError:
         target.unlink(missing_ok=True)
         raise
