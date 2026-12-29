@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yt_dlp
 from yt_dlp import YoutubeDL
 
@@ -143,6 +144,15 @@ def test_format_selector_keeps_video_with_unknown_audio_codec():
     assert selected == ["combined"]
 
 
+def test_force_ipv4_sets_curl_ipresolve_for_impersonated_requests():
+    from curl_cffi.const import CurlIpResolve, CurlOpt
+    from curl_cffi.requests import Session
+
+    downloader._force_ipv4()
+    session = Session()
+    assert session.curl_options.get(CurlOpt.IPRESOLVE) == CurlIpResolve.V4
+
+
 def test_downloader_forces_ipv4(tmp_path: Path, monkeypatch):
     captured: dict = {}
 
@@ -172,6 +182,73 @@ def test_downloader_forces_ipv4(tmp_path: Path, monkeypatch):
     )
 
     assert captured["source_address"] == "0.0.0.0"
+
+
+def test_downloader_retries_instagram_without_impersonation(tmp_path: Path, monkeypatch):
+    calls: list[bool] = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def _impersonate_target_available(self, _target):
+            return True
+
+        def extract_info(self, url, download=True):
+            impersonating = self._impersonate_target_available(None)
+            calls.append(impersonating)
+            if impersonating:
+                raise RuntimeError(
+                    "ERROR: [Instagram] Dhg299IsC5y: Requested format is not available"
+                )
+            out_dir = Path(self.opts["outtmpl"]).parent
+            (out_dir / "clip.mp4").write_bytes(b"video")
+            return {"id": "clip", "title": "clip", "duration": 1}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    monkeypatch.setattr(downloader, "probe_media", lambda _path: {})
+
+    result = downloader.download_media(
+        "https://www.instagram.com/reel/Dhg299IsC5y/",
+        tmp_path,
+        1024 * 1024,
+    )
+
+    assert calls == [True, False]
+    assert result.filename.endswith(".mp4")
+
+
+def test_downloader_does_not_retry_format_error_for_other_platforms(tmp_path: Path, monkeypatch):
+    calls: list[int] = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def extract_info(self, url, download=True):
+            calls.append(1)
+            raise RuntimeError("ERROR: Requested format is not available")
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+
+    with pytest.raises(downloader.DownloadError) as error:
+        downloader.download_media("https://www.tiktok.com/@a/video/1", tmp_path, 1024)
+
+    assert len(calls) == 1
+    assert error.value.code == "DOWNLOAD_FAILED"
+    assert "audio" in error.value.message.lower()
 
 
 def test_map_extract_error_maps_bot_check_to_platform_blocked():

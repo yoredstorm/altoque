@@ -4,8 +4,10 @@ import logging
 import mimetypes
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 from app.config import settings
 from app.filenames import stamp_download_name
@@ -107,6 +109,51 @@ class DownloadResult:
         )
 
 
+def _force_ipv4() -> None:
+    """Force curl_cffi sessions to resolve IPv4 only.
+
+    yt-dlp maps source_address="0.0.0.0" to CURLOPT_INTERFACE for curl_cffi,
+    but libcurl still resolves and tries IPv6 first. Instagram answers IPv6
+    clients with a degraded format list that has no audio (yt-dlp#16327).
+    """
+    try:
+        from curl_cffi.const import CurlIpResolve, CurlOpt
+        from curl_cffi.requests import Session
+    except ImportError:
+        return
+    if getattr(Session, "_altoque_ipv4_only", False):
+        return
+    original_init = Session.__init__
+
+    def init(self, *args, **kwargs):
+        options = dict(kwargs.get("curl_options") or {})
+        options.setdefault(CurlOpt.IPRESOLVE, CurlIpResolve.V4)
+        kwargs["curl_options"] = options
+        original_init(self, *args, **kwargs)
+
+    Session.__init__ = init
+    Session._altoque_ipv4_only = True
+
+
+@contextmanager
+def _impersonation_disabled(yt_dlp_module):
+    original = yt_dlp_module.YoutubeDL._impersonate_target_available
+    yt_dlp_module.YoutubeDL._impersonate_target_available = lambda _self, _target: False
+    try:
+        yield
+    finally:
+        yt_dlp_module.YoutubeDL._impersonate_target_available = original
+
+
+def _is_instagram(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host == "instagram.com" or host.endswith(".instagram.com")
+
+
+def _should_retry_without_impersonation(url: str, exc: Exception) -> bool:
+    return _is_instagram(url) and "requested format is not available" in str(exc).lower()
+
+
 def download_media(
     url: str,
     dest: Path,
@@ -122,6 +169,7 @@ def download_media(
         import yt_dlp
     except ImportError as exc:
         raise DownloadError("DOWNLOAD_FAILED", "El extractor no esta disponible.") from exc
+    _force_ipv4()
 
     def report(message: str, percent: int | None = None) -> None:
         if progress:
@@ -169,9 +217,16 @@ def download_media(
         opts.pop("merge_output_format")
         opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}]
 
-    try:
+    def run_extract(*, disable_impersonation: bool = False):
+        if disable_impersonation:
+            with _impersonation_disabled(yt_dlp):
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    return ydl.extract_info(url, download=True)
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+            return ydl.extract_info(url, download=True)
+
+    try:
+        info = run_extract()
     except DownloadError:
         raise
     except Exception as exc:
@@ -185,7 +240,27 @@ def download_media(
                 raise
             except Exception as image_exc:
                 raise _map_extract_error(image_exc) from image_exc
-        raise _map_extract_error(exc) from exc
+        if _should_retry_without_impersonation(url, exc):
+            # Instagram can return a format list without audio to impersonated
+            # requests from servers. The public webpage still carries the full
+            # media JSON, so retry once without impersonation (webpage fallback).
+            report("Buscando otro formato...", 6)
+            try:
+                info = run_extract(disable_impersonation=True)
+            except DownloadError:
+                raise
+            except Exception as retry_exc:
+                if mode == "auto" and looks_like_image_post(retry_exc):
+                    try:
+                        report("Buscando imagenes publicas...", 20)
+                        return download_public_images(url, dest, max_bytes, cancel_event=cancel_event)
+                    except DownloadError:
+                        raise
+                    except Exception as image_exc:
+                        raise _map_extract_error(image_exc) from image_exc
+                raise _map_extract_error(retry_exc) from retry_exc
+        else:
+            raise _map_extract_error(exc) from exc
 
     files = _collect_media_files(dest)
     if not files:
