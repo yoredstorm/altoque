@@ -16,12 +16,18 @@ ytdlp_logger = logging.getLogger("altoque.ytdlp")
 
 # Prefer the best H.264 video plus AAC/M4A audio so the merged MP4 needs no transcode.
 # TikTok labels its codecs as h264/h265 (not avc1), so match both names.
+# Instagram progressive MP4s have unknown codecs, so keep a single-file MP4 branch
+# before pairing DASH streams (which may be VP9 and need a slow transcode).
+# Every branch requires audio (? makes "!=none" accept unknown codecs like None)
+# so an extractor with incomplete formats never silently yields a video-only file.
 FORMAT_SELECTOR = (
     "bv*[vcodec~='^(avc|h264)']+ba[acodec~='^(aac|mp4a)']"
     "/b[ext=mp4][vcodec~='^(avc|h264)'][acodec~='^(aac|mp4a)']"
-    "/bv*[vcodec~='^(avc|h264)']+ba"
-    "/b[vcodec~='^(avc|h264)']"
-    "/b[ext=mp4]/b"
+    "/bv*[vcodec~='^(avc|h264)']+ba[acodec!=none]"
+    "/b[ext=mp4][acodec!=?none]"
+    "/bv+ba[acodec~='^(aac|mp4a)']"
+    "/bv+ba[acodec!=none]"
+    "/b[acodec!=?none]"
 )
 
 MEDIA_EXTENSIONS = {
@@ -146,6 +152,9 @@ def download_media(
         "logger": ytdlp_logger,
         "restrictfilenames": True,
         "noprogress": True,
+        # Instagram serves an audio-less format list to IPv6 clients, which makes
+        # downloads slow (VP9 transcode) and silent. Bind requests to IPv4.
+        "source_address": "0.0.0.0",
         "socket_timeout": 20,
         "retries": 2,
         "overwrites": True,
@@ -299,6 +308,11 @@ def _media_type(path: Path) -> str:
 
 def _map_extract_error(exc: Exception) -> DownloadError:
     text = str(exc).lower()
+    if "requested format is not available" in text:
+        return DownloadError(
+            "DOWNLOAD_FAILED",
+            "No se encontro un formato descargable con audio.",
+        )
     if any(hint in text for hint in BLOCKED_HINTS):
         return DownloadError(
             "PLATFORM_BLOCKED",

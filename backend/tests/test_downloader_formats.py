@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import yt_dlp
 from yt_dlp import YoutubeDL
 
 from app import downloader
@@ -7,8 +10,8 @@ from app import downloader
 
 def _fmt(
     format_id: str,
-    vcodec: str,
-    acodec: str = "aac",
+    vcodec: str | None,
+    acodec: str | None = "aac",
     tbr: int = 1000,
     ext: str = "mp4",
     width: int = 1080,
@@ -101,6 +104,76 @@ def test_format_selector_prefers_aac_audio_over_higher_bitrate_opus():
     assert all("audio-opus" not in item for item in selected)
 
 
+def test_format_selector_prefers_progressive_mp4_with_unknown_codecs():
+    # Instagram progressive formats (video_versions) have unknown codecs.
+    selected = _select(
+        [
+            _fmt("progressive", None, None),
+            _fmt("vp9-video", "vp09.00.31.08", "none", tbr=1974),
+            _fmt("audio-aac", "none", "mp4a.40.5", ext="m4a", tbr=59),
+        ]
+    )
+    assert selected == ["progressive"]
+
+
+def test_format_selector_pairs_vp9_video_with_aac_audio_when_no_progressive_exists():
+    selected = _select(
+        [
+            _fmt("vp9-video", "vp09.00.31.08", "none", tbr=1974),
+            _fmt("audio-aac", "none", "mp4a.40.5", ext="m4a", tbr=59),
+        ]
+    )
+    assert any("vp9-video" in item for item in selected)
+    assert any("audio-aac" in item for item in selected)
+
+
+def test_format_selector_rejects_video_only_formats():
+    # Instagram serves this degraded list to IPv6 clients (yt-dlp #16327).
+    selected = _select(
+        [
+            _fmt("progressive-no-audio", None, "none"),
+            _fmt("vp9-video", "vp09.00.31.08", "none", tbr=1974),
+        ]
+    )
+    assert selected == []
+
+
+def test_format_selector_keeps_video_with_unknown_audio_codec():
+    selected = _select([_fmt("combined", None, None)])
+    assert selected == ["combined"]
+
+
+def test_downloader_forces_ipv4(tmp_path: Path, monkeypatch):
+    captured: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+            captured.update(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def extract_info(self, url, download=True):
+            out_dir = Path(self.opts["outtmpl"]).parent
+            (out_dir / "clip.mp4").write_bytes(b"video")
+            return {"id": "clip", "title": "clip", "duration": 1}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    monkeypatch.setattr(downloader, "probe_media", lambda _path: {})
+
+    downloader.download_media(
+        "https://www.instagram.com/reel/DhhAmnph623/",
+        tmp_path,
+        1024 * 1024,
+    )
+
+    assert captured["source_address"] == "0.0.0.0"
+
+
 def test_map_extract_error_maps_bot_check_to_platform_blocked():
     mapped = downloader._map_extract_error(
         RuntimeError("ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies")
@@ -112,3 +185,11 @@ def test_map_extract_error_maps_bot_check_to_platform_blocked():
 def test_map_extract_error_keeps_private_content_private():
     mapped = downloader._map_extract_error(RuntimeError("This video is private"))
     assert mapped.code == "PRIVATE_OR_UNAVAILABLE"
+
+
+def test_map_extract_error_maps_missing_audio_format_clearly():
+    mapped = downloader._map_extract_error(
+        yt_dlp.utils.ExtractorError("Requested format is not available")
+    )
+    assert mapped.code == "DOWNLOAD_FAILED"
+    assert "audio" in mapped.message.lower()
