@@ -258,6 +258,11 @@ def download_media(
                         raise
                     except Exception as image_exc:
                         raise _map_extract_error(image_exc) from image_exc
+                fallback = _instagram_public_video_fallback(
+                    url, dest, max_bytes, cancel_event, report, mode
+                )
+                if fallback is not None:
+                    return fallback
                 raise _map_extract_error(retry_exc) from retry_exc
         else:
             raise _map_extract_error(exc) from exc
@@ -379,6 +384,29 @@ def _collect_media_files(dest: Path) -> list[Path]:
 def _media_type(path: Path) -> str:
     guessed, _ = mimetypes.guess_type(path.name)
     return guessed or "application/octet-stream"
+
+
+def _instagram_public_video_fallback(
+    url: str,
+    dest: Path,
+    max_bytes: int,
+    cancel_event: threading.Event | None,
+    report: ProgressFn,
+    mode: str,
+) -> DownloadResult | None:
+    if mode == "audio" or not _is_instagram(url):
+        return None
+    from app.instagram_fallback import download_public_instagram_video
+
+    report("Buscando el video publico...", 20)
+    try:
+        return download_public_instagram_video(
+            url, dest, max_bytes, cancel_event=cancel_event
+        )
+    except DownloadError:
+        raise
+    except Exception:
+        return None
 
 
 def _map_extract_error(exc: Exception) -> DownloadError:
