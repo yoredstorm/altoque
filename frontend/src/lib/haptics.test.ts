@@ -9,6 +9,26 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.resetModules();
+  vi.doUnmock("./native");
+  vi.doUnmock("@capacitor/haptics");
+});
+
+describe("native haptics", () => {
+  it("uses the Capacitor plugin on a native app", async () => {
+    vi.resetModules();
+    vi.doMock("./native", () => ({ isNativeApp: () => true }));
+    const impact = vi.fn(async () => undefined);
+    vi.doMock("@capacitor/haptics", () => ({
+      Haptics: { impact, vibrate: vi.fn(), notification: vi.fn() },
+      ImpactStyle: { Light: "LIGHT" },
+      NotificationType: { Success: "SUCCESS", Error: "ERROR" },
+    }));
+    const { vibrateTap } = await import("./haptics");
+    vibrateTap();
+    await Promise.resolve();
+    expect(impact).toHaveBeenCalled();
+  });
 });
 
 describe("haptics", () => {

@@ -10,3 +10,10 @@ backend/.pytest_cache/
 *.log
 .DS_Store
 tmp-img-test/
+frontend/android/keystore.properties
+frontend/android/*.jks
+frontend/android/app/*.jks
+*.jks
+.tools/
+*.apk
+al-toque-release.apk

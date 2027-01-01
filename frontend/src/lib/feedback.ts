@@ -11,6 +11,14 @@ export function detectPlatform(url: string): string {
   if (host.endsWith("reddit.com") || host.endsWith("redd.it")) return "Reddit";
   if (host.endsWith("vimeo.com")) return "Vimeo";
   if (host.endsWith("bsky.app")) return "Bluesky";
+  if (
+    host === "youtu.be" ||
+    host.endsWith(".youtu.be") ||
+    host.endsWith("youtube.com") ||
+    host.endsWith("youtube-nocookie.com")
+  ) {
+    return "YouTube";
+  }
   return "Enlace";
 }
 

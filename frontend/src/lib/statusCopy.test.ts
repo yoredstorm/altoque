@@ -43,6 +43,14 @@ describe("humanizeMessage", () => {
     expect(humanizeMessage("Este contenido no es publico o requiere iniciar sesion.")).toBe(
       "Este contenido no es público o requiere iniciar sesión.",
     );
+    expect(
+      humanizeMessage("Este contenido no es publico o no esta disponible para cualquiera."),
+    ).toBe("Este contenido no es público o no está disponible para cualquiera.");
+    expect(
+      humanizeMessage(
+        "YouTube no dejo extraer este video en el telefono. Prueba de nuevo o usa otro enlace publico.",
+      ),
+    ).toBe("YouTube no dejó extraer este video en el teléfono. Prueba de nuevo o usa otro enlace público.");
   });
 });
 

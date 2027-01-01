@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { triggerBrowserDownload, type DownloadPart, type JobHandle } from "../lib/download";
 import { formatBytes } from "../lib/feedback";
+import { isNativeApp } from "../lib/native";
 import { Transfer } from "./Transfer";
 
 function shareable(parts: DownloadPart[]): boolean {
@@ -304,7 +305,11 @@ export default function MediaViewer({
             .join(" · ")}
         </small>
         {!item.blob && (
-          <small>Archivo entregado al navegador. Aquí solo se muestra la información o miniatura.</small>
+          <small>
+            {isNativeApp()
+              ? "Archivo guardado en tu dispositivo. Aquí solo se muestra la información o miniatura."
+              : "Archivo entregado al navegador. Aquí solo se muestra la información o miniatura."}
+          </small>
         )}
       </div>
       {partial && (

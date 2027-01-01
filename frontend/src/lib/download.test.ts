@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { requestDownloadMany } from "./download";
 
+vi.mock("./native", () => ({
+  isNativeApp: () => false,
+}));
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -25,6 +29,111 @@ function sseResponse(events: unknown[]) {
     },
   };
 }
+
+describe("requestDownloadMany native", () => {
+  it("uses the on-device plugin, cleans temp files and never calls the remote API", async () => {
+    vi.resetModules();
+    vi.doMock("./native", () => ({ isNativeApp: () => true }));
+    vi.doMock("./nativeUrl", () => ({
+      validatePublicationUrl: (url: string) => url,
+    }));
+    const download = vi.fn(async () => ({
+      files: [
+        {
+          path: "/tmp/clip.mp4",
+          webPath: "/tmp/clip.mp4",
+          filename: "clip.mp4",
+          mimeType: "video/mp4",
+          size: 4,
+        },
+      ],
+    }));
+    const cleanup = vi.fn(async () => undefined);
+    vi.doMock("../plugins/altoqueDownloader", () => ({
+      AltoqueDownloader: {
+        download,
+        cancel: vi.fn(),
+        cleanup,
+        addListener: vi.fn(async () => ({ remove: vi.fn() })),
+      },
+    }));
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      blob: async () => new Blob(["data"], { type: "video/mp4" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { requestDownloadMany: nativeDownload } = await import("./download");
+    const result = await nativeDownload(["https://www.instagram.com/reel/AbCdEf123/"]);
+    expect(download).toHaveBeenCalled();
+    expect(result.savedToDevice).toBe(true);
+    expect(result.filename).toBe("clip.mp4");
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.every((call) => !String(call[0]).includes("/api/"))).toBe(true);
+  });
+
+  it("skips large previews and keeps the native poster for big videos", async () => {
+    vi.resetModules();
+    vi.doMock("./native", () => ({ isNativeApp: () => true }));
+    vi.doMock("./nativeUrl", () => ({
+      validatePublicationUrl: (url: string) => url,
+    }));
+    const poster = `data:image/jpeg;base64,${"YQ=="}`;
+    const download = vi.fn(async () => ({
+      files: [
+        {
+          path: "/tmp/big.mp4",
+          webPath: "/tmp/big.mp4",
+          filename: "big.mp4",
+          mimeType: "video/mp4",
+          size: 200 * 1024 * 1024,
+          poster,
+        },
+      ],
+    }));
+    const cleanup = vi.fn(async () => undefined);
+    vi.doMock("../plugins/altoqueDownloader", () => ({
+      AltoqueDownloader: {
+        download,
+        cancel: vi.fn(),
+        cleanup,
+        addListener: vi.fn(async () => ({ remove: vi.fn() })),
+      },
+    }));
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { requestDownloadMany: nativeDownload } = await import("./download");
+    const result = await nativeDownload(["https://www.instagram.com/reel/AbCdEf123/"]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.blob).toBeUndefined();
+    expect(result.poster).toBe(poster);
+    expect(result.savedToDevice).toBe(true);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans temp files when the native download fails", async () => {
+    vi.resetModules();
+    vi.doMock("./native", () => ({ isNativeApp: () => true }));
+    vi.doMock("./nativeUrl", () => ({
+      validatePublicationUrl: (url: string) => url,
+    }));
+    const cleanup = vi.fn(async () => undefined);
+    vi.doMock("../plugins/altoqueDownloader", () => ({
+      AltoqueDownloader: {
+        download: vi.fn(async () => {
+          throw new Error("La plataforma bloqueó la descarga.");
+        }),
+        cancel: vi.fn(),
+        cleanup,
+        addListener: vi.fn(async () => ({ remove: vi.fn() })),
+      },
+    }));
+    const { requestDownloadMany: nativeDownload } = await import("./download");
+    await expect(nativeDownload(["https://www.instagram.com/reel/AbCdEf123/"])).rejects.toThrow(
+      "La plataforma bloqueó la descarga.",
+    );
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("requestDownloadMany carousel", () => {
   it("returns every carousel image as a separate part", async () => {

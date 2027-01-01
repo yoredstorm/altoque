@@ -69,10 +69,13 @@ Dailymotion, Tumblr, Twitch Clips, Snapchat Spotlight y Kwai no se agregaron.
 
 ## 5. Resultados ejecutados en esta sesion
 
-- `pytest backend -q`: 44 passed
-- `npm test` en frontend: 19 passed
+Revision 2027-01-01 (app Android 1.1.0):
+
+- `pytest backend -q`: 118 passed, 1 skipped
+- `npm test` en frontend: 57 passed
 - `npm run lint`: sin errores
-- `npm run build`: correcto, con aviso de tamano del chunk Three.js ya diferido
+- `npm run build`: correcto
+- Android: `gradlew testDebugUnitTest assembleRelease` correcto y APK firmado verificado con `apksigner`
 
 No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pruebas siguen siendo manuales y deben usar solo contenido propio o autorizado.
 
@@ -106,3 +109,6 @@ No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pru
 - [x] CI de tests, lint y build
 - [ ] Revalidar cada plataforma con muestras autorizadas antes de anunciar certificacion real
 - [ ] Probar archivos grandes en moviles reales
+- [x] APK autonomo con foreground service, notificaciones, miniaturas y limpieza de temporales
+- [x] Release firmado por tag con versionCode automatico y CI Android
+- [ ] Probar en un dispositivo fisico las descargas en segundo plano, notificaciones y permisos de Android 13+

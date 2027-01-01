@@ -17,7 +17,10 @@ import {
   type DownloadPart,
   type DownloadProgress,
 } from "./lib/download";
+import { readClipboardText } from "./lib/clipboard";
 import { extractUrlsFromText } from "./lib/extractUrl";
+import { isNativeApp } from "./lib/native";
+import { AltoqueDownloader } from "./plugins/altoqueDownloader";
 import { detectPlatform, formatSuccessMessage } from "./lib/feedback";
 import {
   vibratePartial,
@@ -42,14 +45,9 @@ const IDLE_MESSAGE = "";
 type Task = { url: string; mode: Mode; retry?: number[]; resume?: JobHandle };
 
 const INSTALL_KEY = "altoque-install-hide";
-const PLATFORMS = "TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky";
-
-async function readClipboardText(): Promise<string> {
-  if (!navigator.clipboard?.readText) {
-    throw new Error("clipboard unavailable");
-  }
-  return navigator.clipboard.readText();
-}
+const WEB_PLATFORMS = "TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky";
+const NATIVE_PLATFORMS =
+  "YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Reddit, Vimeo y Bluesky";
 
 function installHidden(): boolean {
   try {
@@ -161,6 +159,7 @@ export default function App() {
     installReady &&
     !installDismissed &&
     !isStandaloneDisplay() &&
+    !isNativeApp() &&
     !busy &&
     !catching &&
     Boolean(installEvent || ios);
@@ -251,6 +250,32 @@ export default function App() {
       window.history.replaceState({}, "", window.location.pathname);
       void onShared(shared);
     }
+  }, [receive]);
+
+  useEffect(() => {
+    if (!isNativeApp() || receive) {
+      return;
+    }
+    let removed = false;
+    let handle: { remove: () => Promise<void> } | undefined;
+    void AltoqueDownloader.getSharedText()
+      .then((payload) => {
+        if (!removed && payload.text) {
+          void onShared(payload.text);
+        }
+      })
+      .catch(() => undefined);
+    void AltoqueDownloader.addListener("share", (event) => {
+      if (event.text) {
+        void onShared(event.text);
+      }
+    }).then((listener) => {
+      handle = listener;
+    });
+    return () => {
+      removed = true;
+      void handle?.remove();
+    };
   }, [receive]);
 
   useEffect(() => {
@@ -393,8 +418,10 @@ export default function App() {
       setPhase("transferring");
       setPercent(100);
       const parts = file.parts ?? [file];
-      if (file.parts) await triggerDownloadParts(file.parts, controller.signal);
-      else if (file.blob) triggerBrowserDownload(file.blob, file.filename);
+      if (!file.savedToDevice) {
+        if (file.parts) await triggerDownloadParts(file.parts, controller.signal);
+        else if (file.blob) triggerBrowserDownload(file.blob, file.filename);
+      }
       setMedia(
         parts.map(({ blob, filename, size, type, poster }) => ({ blob, filename, size, type, poster })),
       );
@@ -697,7 +724,7 @@ export default function App() {
             <div id="platform-list">
               {showPlatforms && (
                 <>
-                  <p className="app-platforms">{PLATFORMS}.</p>
+                  <p className="app-platforms">{(isNativeApp() ? NATIVE_PLATFORMS : WEB_PLATFORMS)}.</p>
                   <button className="text-btn" disabled={busy} onClick={() => setOptions(true)}>
                     Opciones de descarga
                   </button>

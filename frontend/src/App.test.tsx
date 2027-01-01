@@ -3,6 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 
+vi.mock("./lib/native", () => ({
+  isNativeApp: () => false,
+}));
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();

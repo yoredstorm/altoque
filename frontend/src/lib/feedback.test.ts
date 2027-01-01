@@ -10,9 +10,9 @@ describe("detectPlatform", () => {
     expect(detectPlatform("https://www.threads.net/@user/post/abc")).toBe("Threads");
   });
 
-  it("does not label YouTube as an available platform", () => {
-    expect(detectPlatform("https://www.youtube.com/shorts/abc")).toBe("Enlace");
-    expect(detectPlatform("https://youtu.be/abc")).toBe("Enlace");
+  it("labels YouTube videos and Shorts", () => {
+    expect(detectPlatform("https://www.youtube.com/shorts/abc")).toBe("YouTube");
+    expect(detectPlatform("https://youtu.be/abc")).toBe("YouTube");
   });
 });
 

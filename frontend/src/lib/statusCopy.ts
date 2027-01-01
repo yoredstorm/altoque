@@ -53,11 +53,19 @@ const API_COPY: Record<string, string> = {
   "El archivo supera el tamano maximo permitido.": "El archivo supera el tamaño máximo permitido.",
   "El video supera la duracion maxima permitida.": "El video supera la duración máxima permitida.",
   "Este contenido no es publico o requiere iniciar sesion.": "Este contenido no es público o requiere iniciar sesión.",
+  "Este contenido no es publico o no esta disponible para cualquiera.":
+    "Este contenido no es público o no está disponible para cualquiera.",
+  "YouTube no dejo extraer este video en el telefono. Prueba de nuevo o usa otro enlace publico.":
+    "YouTube no dejó extraer este video en el teléfono. Prueba de nuevo o usa otro enlace público.",
   "La descarga expiro.": "La descarga expiró.",
   "El archivo ya no esta disponible.": "El archivo ya no está disponible.",
   "El extractor no esta disponible.": "El extractor no está disponible.",
   "Se perdio el seguimiento de la descarga.": "Se perdió el seguimiento de la descarga.",
   "No se pudo descargar este enlace.": "No pudimos descargar este enlace.",
+  "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.":
+    "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado.",
+  "No pude obtener las fotos de esta publicacion.":
+    "No pude obtener las fotos de esta publicación.",
 };
 
 export function humanizeMessage(message: string): string {

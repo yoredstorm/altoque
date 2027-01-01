@@ -1,5 +1,9 @@
+import { Capacitor } from "@capacitor/core";
 import { apiUrl } from "./api";
 import { browserClientId } from "./clientId";
+import { isNativeApp } from "./native";
+import { validatePublicationUrl } from "./nativeUrl";
+import { AltoqueDownloader } from "../plugins/altoqueDownloader";
 
 export type ApiError = {
   error: string;
@@ -35,6 +39,7 @@ export type DownloadOutcome = {
   type: string;
   poster?: string;
   savedViaBrowser: boolean;
+  savedToDevice?: boolean;
   parts?: DownloadPart[];
   count?: number;
   missing?: number[];
@@ -99,6 +104,8 @@ export type Options = {
 };
 
 const BLOB_LIMIT = 8 * 1024 * 1024;
+const NATIVE_PREVIEW_LIMIT = 24 * 1024 * 1024;
+const NATIVE_TOTAL_PREVIEW_LIMIT = 64 * 1024 * 1024;
 const TERMINAL_OK = new Set(["READY", "done"]);
 const TERMINAL_BAD = new Set(["FAILED", "CANCELLED", "EXPIRED", "error"]);
 
@@ -126,6 +133,10 @@ export async function requestDownloadMany(
   signal?: AbortSignal,
   options: Options = {},
 ): Promise<DownloadOutcome> {
+  if (isNativeApp()) {
+    return downloadNative(urls, onProgress, signal, options);
+  }
+
   const requestId = createRequestId();
   let job: JobHandle | null = null;
 
@@ -153,6 +164,98 @@ export async function requestDownloadMany(
       return downloadDirect(urls, onProgress, signal);
     }
     throw error instanceof Error ? error : new Error("No se pudo descargar.");
+  }
+}
+
+async function downloadNative(
+  urls: string[],
+  onProgress?: (progress: DownloadProgress) => void,
+  signal?: AbortSignal,
+  options: Options = {},
+): Promise<DownloadOutcome> {
+  const url = validatePublicationUrl(urls[0] ?? "");
+  const progressHandle = await AltoqueDownloader.addListener("progress", (event) => {
+    onProgress?.({
+      message: event.message,
+      percent: event.percent,
+      status: "DOWNLOADING",
+    });
+  });
+  const abort = () => {
+    void AltoqueDownloader.cancel();
+  };
+  signal?.addEventListener("abort", abort);
+  try {
+    signal?.throwIfAborted();
+    onProgress?.({ message: "Detectando publicación…", percent: 4, status: "ANALYZING" });
+    const result = await AltoqueDownloader.download({
+      url,
+      mode: options.mode ?? "auto",
+    });
+    signal?.throwIfAborted();
+    const parts: DownloadPart[] = [];
+    let previewBytes = 0;
+    for (const file of result.files) {
+      const poster = safePoster(file.poster);
+      let blob: Blob | undefined;
+      if (
+        file.size <= NATIVE_PREVIEW_LIMIT &&
+        previewBytes + file.size <= NATIVE_TOTAL_PREVIEW_LIMIT
+      ) {
+        try {
+          const response = await fetch(Capacitor.convertFileSrc(file.webPath || file.path), {
+            signal,
+          });
+          if (response.ok) {
+            blob = await response.blob();
+            previewBytes += blob.size;
+          }
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          // The file is already saved on the device; keep the poster if the preview fails.
+        }
+      }
+      parts.push({
+        blob,
+        filename: file.filename,
+        size: file.size,
+        type: file.mimeType || blob?.type || "application/octet-stream",
+        poster,
+      });
+    }
+    if (!parts.length) {
+      throw new Error("No se pudo descargar este enlace.");
+    }
+    const first = parts[0];
+    if (parts.length === 1) {
+      return {
+        blob: first.blob,
+        filename: first.filename,
+        size: first.size,
+        type: first.type,
+        poster: first.poster,
+        savedViaBrowser: false,
+        savedToDevice: true,
+      };
+    }
+    return {
+      filename: `${parts.length} archivos`,
+      size: parts.reduce((sum, part) => sum + part.size, 0),
+      type: "application/octet-stream",
+      savedViaBrowser: false,
+      savedToDevice: true,
+      parts,
+      count: parts.length,
+    };
+  } catch (error) {
+    if (signal?.aborted) {
+      throw new Error("Descarga cancelada.");
+    }
+    throw error instanceof Error ? error : new Error("No se pudo descargar.");
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    await progressHandle.remove();
+    await AltoqueDownloader.cleanup().catch(() => undefined);
   }
 }
 
