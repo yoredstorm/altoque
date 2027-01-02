@@ -162,7 +162,7 @@ class DownloadService : Service() {
                 builder
                     .setStyle(style)
                     .setShortCriticalText(if (clamped == null) "Al Toque" else "$clamped%")
-                    .setRequestPromotedOngoing(true)
+                    .setRequestPromotedOngoing(!OverlayBubble.isAllowed(context))
             } else if (clamped == null) {
                 builder.setProgress(0, 0, true)
             } else {

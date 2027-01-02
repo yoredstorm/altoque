@@ -77,7 +77,6 @@ class CaptureActivity : Activity() {
                         NativeDownloadManager.prependPrepareForeground(app)
                     }
                     NativeDownloadManager.resumePending(app)
-                    showToast("Descargando en segundo plano…")
                 } else {
                     showToast(result.error ?: "No se pudo leer el enlace.")
                 }

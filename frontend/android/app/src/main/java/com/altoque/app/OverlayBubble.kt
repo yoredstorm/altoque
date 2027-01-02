@@ -30,7 +30,7 @@ import android.view.animation.OvershootInterpolator
 
 private const val BG_START = 0xFF261C20.toInt()
 private const val BG_END = 0xFF12100E.toInt()
-private const val SURFACE_STROKE = 0xFF5B3A44.toInt()
+private const val TRACK_COLOR = 0xFF3A2B30.toInt()
 private const val BUBBLE_ACCENT = 0xFFFF3D6E.toInt()
 private const val BUBBLE_SUCCESS = 0xFF4ADE80.toInt()
 private const val BUBBLE_DANGER = 0xFFFB7185.toInt()
@@ -254,8 +254,8 @@ object OverlayBubble {
             WindowManager.LayoutParams.TYPE_PHONE
         }
         return WindowManager.LayoutParams(
-            dp(context, 252f),
-            dp(context, 74f),
+            dp(context, 272f),
+            dp(context, 84f),
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -286,33 +286,35 @@ object OverlayBubble {
             get() = mode == MODE_RESULT
 
         private val density = resources.displayMetrics.density
-        private val radius = dp(23f)
         private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.1f)
-            color = withAlpha(SURFACE_STROKE, 255)
+            strokeWidth = dp(1.2f)
+        }
+        private val circleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val circleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.4f)
+        }
+        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2.2f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
         }
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = dp(3.4f)
-            strokeCap = Paint.Cap.ROUND
-            color = 0xFF3A2B30.toInt()
+            style = Paint.Style.FILL
+            color = TRACK_COLOR
         }
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = dp(3.4f)
-            strokeCap = Paint.Cap.ROUND
-            color = BUBBLE_ACCENT
-        }
-        private val ringTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BUBBLE_TEXT
-            textAlign = Paint.Align.CENTER
-            textSize = dp(9.5f)
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
         }
         private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BUBBLE_ACCENT
             textSize = dp(9.5f)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             letterSpacing = 0.14f
@@ -327,14 +329,11 @@ object OverlayBubble {
             textSize = dp(9.5f)
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
-        private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BUBBLE_ACCENT
-            style = Paint.Style.STROKE
-            strokeWidth = dp(2.2f)
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
+        private val percentPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.RIGHT
+            textSize = dp(17f)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }
-        private val arcRect = RectF()
         private val backgroundRect = RectF()
         private val borderRect = RectF()
         private var message = "Preparando descarga…"
@@ -349,7 +348,7 @@ object OverlayBubble {
             elevation = dp(10f)
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                    outline.setRoundRect(0, 0, view.width, view.height, view.height / 2f)
                 }
             }
             setOnClickListener {
@@ -393,10 +392,14 @@ object OverlayBubble {
         }
 
         private fun applyAccent() {
-            ringPaint.color = accent
+            borderPaint.color = withAlpha(accent, 110)
+            circleFillPaint.color = withAlpha(accent, 46)
+            circleStrokePaint.color = withAlpha(accent, 150)
+            iconPaint.color = accent
+            dotPaint.color = accent
+            fillPaint.color = accent
             titlePaint.color = accent
-            arrowPaint.color = accent
-            borderPaint.color = withAlpha(accent, 96)
+            percentPaint.color = accent
         }
 
         private fun animateTo(target: Float) {
@@ -407,7 +410,7 @@ object OverlayBubble {
                 return
             }
             animator = ValueAnimator.ofFloat(shownProgress, target).apply {
-                duration = 200L
+                duration = 220L
                 interpolator = DecelerateInterpolator()
                 addUpdateListener { animation ->
                     shownProgress = animation.animatedValue as Float
@@ -432,7 +435,7 @@ object OverlayBubble {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val radiusPx = dp(23f)
+            val radiusPx = h / 2f
             backgroundRect.set(0f, 0f, w, h)
             backgroundPaint.shader = LinearGradient(
                 0f,
@@ -448,24 +451,13 @@ object OverlayBubble {
             borderRect.set(inset, inset, w - inset, h - inset)
             canvas.drawRoundRect(borderRect, radiusPx - inset, radiusPx - inset, borderPaint)
 
-            val cx = dp(38f)
-            val cy = h / 2f
-            val ringRadius = dp(19f)
-            arcRect.set(cx - ringRadius, cy - ringRadius, cx + ringRadius, cy + ringRadius)
-            canvas.drawCircle(cx, cy, ringRadius, trackPaint)
-            when (mode) {
-                MODE_RESULT -> drawResultGlyph(canvas)
-                else -> drawProgressGlyph(canvas)
-            }
+            drawStatusIcon(canvas)
 
-            val textX = dp(68f)
-            val title = when {
-                mode == MODE_RESULT && resultOk -> "AL TOQUE · LISTO"
-                mode == MODE_RESULT -> "AL TOQUE · ERROR"
-                else -> "AL TOQUE"
-            }
-            canvas.drawText(title, textX, dp(26f), titlePaint)
-            val available = (w - textX - dp(16f)).coerceAtLeast(dp(40f))
+            val textX = dp(62f)
+            canvas.drawText("AL TOQUE", textX, dp(26f), titlePaint)
+            val percent = percentText()
+            val rightReserve = if (percent.isEmpty()) dp(16f) else dp(66f)
+            val available = (w - textX - rightReserve).coerceAtLeast(dp(50f))
             val shown = TextUtils.ellipsize(message, messagePaint, available, TextUtils.TruncateAt.END)
             canvas.drawText(shown.toString(), textX, dp(46f), messagePaint)
             val hint = when {
@@ -473,54 +465,85 @@ object OverlayBubble {
                 mode == MODE_RESULT -> "Toca para volver a Al Toque"
                 else -> "Toca para cancelar"
             }
-            canvas.drawText(hint, textX, dp(62f), hintPaint)
+            canvas.drawText(hint, textX, dp(61f), hintPaint)
+            if (percent.isNotEmpty()) {
+                canvas.drawText(percent, w - dp(16f), dp(42f), percentPaint)
+            }
+
+            drawProgressBar(canvas, w, h)
         }
 
-        private fun drawProgressGlyph(canvas: Canvas) {
-            val cx = dp(38f)
-            val cy = height / 2f
-            val ringRadius = dp(19f)
-            val percent = targetPercent
-            if (percent == null) {
-                val start = (SystemClock.uptimeMillis() / 5f) % 360f
-                canvas.drawArc(arcRect, start, 82f, false, ringPaint)
-                val arrow = Path().apply {
-                    moveTo(cx, cy - dp(7f))
-                    lineTo(cx, cy + dp(4f))
-                    moveTo(cx - dp(4.5f), cy - dp(0.5f))
-                    lineTo(cx, cy + dp(4f))
-                    lineTo(cx + dp(4.5f), cy - dp(0.5f))
-                    moveTo(cx - dp(6f), cy + dp(7f))
-                    lineTo(cx + dp(6f), cy + dp(7f))
+        private fun percentText(): String = when {
+            mode == MODE_RESULT && resultOk -> "100%"
+            mode == MODE_RESULT -> "ERROR"
+            targetPercent != null -> "${shownProgress.coerceIn(0f, 100f).toInt()}%"
+            else -> ""
+        }
+
+        private fun drawStatusIcon(canvas: Canvas) {
+            val cx = dp(35f)
+            val cy = dp(35f)
+            val radius = dp(16f)
+            canvas.drawCircle(cx, cy, radius, circleFillPaint)
+            canvas.drawCircle(cx, cy, radius, circleStrokePaint)
+            if (mode == MODE_RESULT) {
+                if (resultOk) {
+                    val check = Path().apply {
+                        moveTo(cx - dp(5.5f), cy + dp(0.4f))
+                        lineTo(cx - dp(1.6f), cy + dp(4.4f))
+                        lineTo(cx + dp(5.8f), cy - dp(4f))
+                    }
+                    canvas.drawPath(check, iconPaint)
+                } else {
+                    canvas.drawLine(cx, cy - dp(5.8f), cx, cy + dp(1.2f), iconPaint)
+                    canvas.drawCircle(cx, cy + dp(4.8f), dp(1.4f), dotPaint)
                 }
-                canvas.drawPath(arrow, arrowPaint)
-                postInvalidateOnAnimation()
             } else {
-                canvas.drawArc(arcRect, -90f, shownProgress * 3.6f, false, ringPaint)
-                val value = shownProgress.coerceIn(0f, 100f).toInt()
-                val baseline = cy - (ringTextPaint.ascent() + ringTextPaint.descent()) / 2f
-                canvas.drawText("$value%", cx, baseline, ringTextPaint)
+                val arrow = Path().apply {
+                    moveTo(cx, cy - dp(6f))
+                    lineTo(cx, cy + dp(3.5f))
+                    moveTo(cx - dp(4f), cy - dp(0.4f))
+                    lineTo(cx, cy + dp(3.5f))
+                    lineTo(cx + dp(4f), cy - dp(0.4f))
+                    moveTo(cx - dp(5.5f), cy + dp(6f))
+                    lineTo(cx + dp(5.5f), cy + dp(6f))
+                }
+                canvas.drawPath(arrow, iconPaint)
             }
         }
 
-        private fun drawResultGlyph(canvas: Canvas) {
-            val cx = dp(38f)
-            val cy = height / 2f
-            canvas.drawCircle(cx, cy, dp(19f), ringPaint)
-            if (resultOk) {
-                val check = Path().apply {
-                    moveTo(cx - dp(6f), cy + dp(0.5f))
-                    lineTo(cx - dp(1.8f), cy + dp(5f))
-                    lineTo(cx + dp(6.5f), cy - dp(4.5f))
+        private fun drawProgressBar(canvas: Canvas, w: Float, h: Float) {
+            val left = dp(16f)
+            val right = w - dp(16f)
+            val barHeight = dp(4.5f)
+            val centerY = h - dp(14f)
+            val top = centerY - barHeight / 2f
+            val bottom = centerY + barHeight / 2f
+            val corner = barHeight / 2f
+            canvas.drawRoundRect(left, top, right, bottom, corner, corner, trackPaint)
+            val trackWidth = right - left
+            if (mode == MODE_RESULT) {
+                canvas.drawRoundRect(left, top, right, bottom, corner, corner, fillPaint)
+                return
+            }
+            if (targetPercent == null) {
+                val segment = trackWidth * 0.32f
+                val cycle = 1500f
+                val phase = (SystemClock.uptimeMillis() % cycle.toLong()) / cycle
+                val head = left + phase * (trackWidth + segment) - segment
+                val start = maxOf(left, head)
+                val end = minOf(right, head + segment)
+                if (end > start + corner * 2f) {
+                    canvas.drawRoundRect(start, top, end, bottom, corner, corner, fillPaint)
                 }
-                canvas.drawPath(check, arrowPaint)
-            } else {
-                canvas.drawLine(cx, cy - dp(6.5f), cx, cy + dp(1.5f), arrowPaint)
-                val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = accent
-                    style = Paint.Style.FILL
-                }
-                canvas.drawCircle(cx, cy + dp(5.5f), dp(1.5f), dot)
+                postInvalidateOnAnimation()
+                return
+            }
+            val fillWidth = trackWidth * shownProgress.coerceIn(0f, 100f) / 100f
+            if (fillWidth > corner * 2f) {
+                canvas.drawRoundRect(left, top, left + fillWidth, bottom, corner, corner, fillPaint)
+            } else if (fillWidth > 0f) {
+                canvas.drawRoundRect(left, top, left + corner * 2f, bottom, corner, corner, fillPaint)
             }
         }
 
