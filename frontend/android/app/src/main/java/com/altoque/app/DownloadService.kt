@@ -39,14 +39,15 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        OverlayBubble.hide()
         super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL_ID = "altoque_descargas"
+        private const val RESULT_CHANNEL_ID = "altoque_resultados"
         private const val PROGRESS_ID = 4101
         private const val DONE_ID = 4102
+        private const val FAIL_ID = 4105
 
         @Volatile private var message = "Preparando descarga…"
         @Volatile private var percent: Int? = null
@@ -57,6 +58,8 @@ class DownloadService : Service() {
             percent = null
             running = true
             ensureChannel(context)
+            cancelSafely(context, DONE_ID)
+            cancelSafely(context, FAIL_ID)
             try {
                 ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
             } catch (_: Exception) {
@@ -82,27 +85,49 @@ class DownloadService : Service() {
 
         fun finish(context: Context, successMessage: String?, uris: List<Uri>) {
             running = false
-            OverlayBubble.hide()
+            val message = successMessage ?: "Archivo guardado."
+            OverlayBubble.complete(context, message, true)
             context.stopService(Intent(context, DownloadService::class.java))
             cancelSafely(context, PROGRESS_ID)
-            if (successMessage != null) {
-                notifySafely(context, DONE_ID, buildDone(context, successMessage, uris))
-            }
+            ensureChannel(context)
+            notifySafely(context, DONE_ID, buildDone(context, message, uris))
+        }
+
+        fun fail(context: Context, failureMessage: String) {
+            running = false
+            val message = failureMessage.ifBlank { "No se pudo descargar este enlace." }
+            OverlayBubble.complete(context, message, false)
+            context.stopService(Intent(context, DownloadService::class.java))
+            cancelSafely(context, PROGRESS_ID)
+            ensureChannel(context)
+            notifySafely(context, FAIL_ID, buildFailure(context, message))
         }
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Descargas",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Progreso de las descargas de Al Toque"
-                setShowBadge(false)
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val progress = NotificationChannel(
+                    CHANNEL_ID,
+                    "Descargas",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Progreso de las descargas de Al Toque"
+                    setShowBadge(false)
+                }
+                manager.createNotificationChannel(progress)
             }
-            manager.createNotificationChannel(channel)
+            if (manager.getNotificationChannel(RESULT_CHANNEL_ID) == null) {
+                val results = NotificationChannel(
+                    RESULT_CHANNEL_ID,
+                    "Resultados",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Avisos al terminar o fallar una descarga"
+                    setShowBadge(false)
+                }
+                manager.createNotificationChannel(results)
+            }
         }
 
         private fun buildProgress(context: Context): Notification {
@@ -126,10 +151,11 @@ class DownloadService : Service() {
         }
 
         private fun buildDone(context: Context, text: String, uris: List<Uri>): Notification {
-            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_download)
-                .setContentTitle("Al Toque")
+                .setContentTitle("Al Toque · descarga lista")
                 .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -138,6 +164,19 @@ class DownloadService : Service() {
                 builder.addAction(android.R.drawable.ic_menu_share, "Compartir", pending)
             }
             return builder.build()
+        }
+
+        private fun buildFailure(context: Context, text: String): Notification {
+            return NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle("Al Toque · no se pudo descargar")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_ERROR)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(openApp(context))
+                .build()
         }
 
         private fun openApp(context: Context): PendingIntent {

@@ -16,6 +16,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Base64
 import android.widget.Toast
@@ -112,6 +115,20 @@ class AltoqueDownloaderPlugin : Plugin() {
     @PluginMethod
     fun cancel(call: PluginCall) {
         cancelDownload()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun ensureNotificationPermission(call: PluginCall) {
+        requestNotificationPermission()
+        val ret = JSObject()
+        ret.put("granted", DownloadService.canNotify(context))
+        call.resolve(ret)
+    }
+
+    @PluginMethod
+    fun haptic(call: PluginCall) {
+        vibratePattern(call.getString("pattern") ?: "tap")
         call.resolve()
     }
 
@@ -227,20 +244,26 @@ class AltoqueDownloaderPlugin : Plugin() {
         notifyListeners("launch", payload)
     }
 
-    private fun requestRuntimePermissions() {
-        val activity = getActivity() ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            runCatching {
-                ActivityCompat.requestPermissions(
-                    activity,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    NOTIFICATION_REQUEST,
-                )
-            }
+            return
         }
+        val activity = getActivity() ?: return
+        runCatching {
+            ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_REQUEST,
+            )
+        }
+    }
+
+    private fun requestRuntimePermissions() {
+        val activity = getActivity() ?: return
+        requestNotificationPermission()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
@@ -257,9 +280,11 @@ class AltoqueDownloaderPlugin : Plugin() {
 
     private fun runDownload(call: PluginCall, url: String, mode: String) {
         var completed = false
+        var failureMessage: String? = null
         try {
             if (cancelled.get()) {
-                call.reject("Descarga cancelada.")
+                failureMessage = "Descarga cancelada."
+                call.reject(failureMessage)
                 return
             }
             ensureFreeSpace()
@@ -272,7 +297,8 @@ class AltoqueDownloaderPlugin : Plugin() {
                 notifyProgress("Buscando fotos públicas…", 12)
                 var pageFiles = downloadInstagramPage(url, workDir)
                 if (cancelled.get()) {
-                    call.reject("Descarga cancelada.")
+                    failureMessage = "Descarga cancelada."
+                    call.reject(failureMessage)
                     return
                 }
                 if (mode == "photos") {
@@ -289,7 +315,8 @@ class AltoqueDownloaderPlugin : Plugin() {
             }
             waitUntilReady()
             if (cancelled.get()) {
-                call.reject("Descarga cancelada.")
+                failureMessage = "Descarga cancelada."
+                call.reject(failureMessage)
                 return
             }
             val request = buildRequest(url, mode, workDir)
@@ -299,7 +326,8 @@ class AltoqueDownloaderPlugin : Plugin() {
                     completed = true
                     return
                 }
-                call.reject(mapError(terminalError, url))
+                failureMessage = mapError(terminalError, url)
+                call.reject(failureMessage)
                 return
             }
             notifyProgress("Preparando archivo…", 92)
@@ -309,20 +337,20 @@ class AltoqueDownloaderPlugin : Plugin() {
                     completed = true
                     return
                 }
-                call.reject(
-                    if (InstagramPublicMedia.isPhotoPost(url)) {
-                        "No pude obtener las fotos de esta publicación."
-                    } else {
-                        "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado."
-                    },
-                )
+                failureMessage = if (InstagramPublicMedia.isPhotoPost(url)) {
+                    "No pude obtener las fotos de esta publicación."
+                } else {
+                    "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado."
+                }
+                call.reject(failureMessage)
                 return
             }
             files = when (mode) {
                 "photos" -> {
                     val photos = files.filter { isImageFile(it) }.map { sanitizeDownloadedNames(listOf(it)).first() }
                     if (photos.isEmpty()) {
-                        call.reject("No se encontraron fotos en esta publicación.")
+                        failureMessage = "No se encontraron fotos en esta publicación."
+                        call.reject(failureMessage)
                         return
                     }
                     photos
@@ -331,7 +359,8 @@ class AltoqueDownloaderPlugin : Plugin() {
                     val sources = sanitizeDownloadedNames(files)
                     val frames = extractFrames(sources, workDir)
                     if (frames.isEmpty()) {
-                        call.reject("No se pudo extraer la portada del video.")
+                        failureMessage = "No se pudo extraer la portada del video."
+                        call.reject(failureMessage)
                         return
                     }
                     frames
@@ -340,7 +369,8 @@ class AltoqueDownloaderPlugin : Plugin() {
                     val sources = sanitizeDownloadedNames(files)
                     val gifs = sources.mapNotNull { toGif(it, workDir) }
                     if (gifs.isEmpty()) {
-                        call.reject("No se pudo crear el GIF.")
+                        failureMessage = "No se pudo crear el GIF."
+                        call.reject(failureMessage)
                         return
                     }
                     gifs
@@ -351,13 +381,22 @@ class AltoqueDownloaderPlugin : Plugin() {
             publishAndResolve(call, files)
             completed = true
         } catch (exc: Exception) {
-            call.reject(mapError(exc, url))
+            failureMessage = mapError(exc, url)
+            call.reject(failureMessage)
         } finally {
             processId.set(null)
             activeWorkDir.set(null)
             busy.set(false)
             if (!completed) {
-                DownloadService.stop(context)
+                val message = failureMessage
+                val wasCancelled = cancelled.get() ||
+                    message == null ||
+                    message.contains("cancelada", ignoreCase = true)
+                if (wasCancelled) {
+                    DownloadService.stop(context)
+                } else {
+                    DownloadService.fail(context, message!!)
+                }
             }
         }
     }
@@ -446,8 +485,7 @@ class AltoqueDownloaderPlugin : Plugin() {
         notifyProgress("Buscando fotos públicas…", 20)
         val files = downloadInstagramPage(url, workDir)
         if (cancelled.get()) {
-            call.reject("Descarga cancelada.")
-            return true
+            throw IllegalStateException("Descarga cancelada.")
         }
         if (files.isEmpty()) {
             return false
@@ -941,6 +979,52 @@ class AltoqueDownloaderPlugin : Plugin() {
         }
     }
 
+    private fun vibratePattern(pattern: String) {
+        val spec = when (pattern) {
+            "start" -> HapticSpec(
+                longArrayOf(0, 22, 30, 22, 30, 22, 50, 120),
+                intArrayOf(0, 190, 0, 190, 0, 230, 0, 255),
+            )
+            "progress" -> HapticSpec(longArrayOf(0, 26), intArrayOf(0, 210))
+            "success" -> HapticSpec(
+                longArrayOf(0, 32, 40, 32, 40, 140),
+                intArrayOf(0, 200, 0, 215, 0, 255),
+            )
+            "error" -> HapticSpec(
+                longArrayOf(0, 90, 55, 90, 55, 190),
+                intArrayOf(0, 255, 0, 230, 0, 255),
+            )
+            "partial" -> HapticSpec(
+                longArrayOf(0, 36, 36, 36, 36, 72),
+                intArrayOf(0, 185, 0, 185, 0, 230),
+            )
+            else -> HapticSpec(longArrayOf(0, 16), intArrayOf(0, 150))
+        }
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                manager?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effect = if (vibrator.hasAmplitudeControl()) {
+                    VibrationEffect.createWaveform(spec.timings, spec.amplitudes, -1)
+                } else {
+                    VibrationEffect.createWaveform(spec.timings, -1)
+                }
+                vibrator.vibrate(effect)
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(spec.timings, -1)
+            }
+        } catch (_: Exception) {
+            // Haptics are optional and can be disabled by the system.
+        }
+    }
+
     private fun stopRelayInternal() {
         synchronized(relayLock) {
             relay?.stop()
@@ -1195,6 +1279,8 @@ class AltoqueDownloaderPlugin : Plugin() {
             else -> "No se pudo descargar este enlace."
         }
     }
+
+    private data class HapticSpec(val timings: LongArray, val amplitudes: IntArray)
 
     companion object {
         private const val NOTIFICATION_REQUEST = 4100

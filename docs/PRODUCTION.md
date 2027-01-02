@@ -69,10 +69,10 @@ Dailymotion, Tumblr, Twitch Clips, Snapchat Spotlight y Kwai no se agregaron.
 
 ## 5. Resultados ejecutados en esta sesion
 
-Revision 2027-01-02 (app Android 1.2.0):
+Revision 2027-01-02 (app Android 1.2.1):
 
 - `pytest backend -q`: 118 passed, 1 skipped
-- `npm test` en frontend: 59 passed
+- `npm test` en frontend: 60 passed
 - `npm run lint`: sin errores
 - `npm run build`: correcto
 - Android: `gradlew testDebugUnitTest assembleRelease` correcto (6 pruebas unitarias Kotlin) y APK firmado verificado con `apksigner`
@@ -117,3 +117,4 @@ No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pru
 - [x] Relay QR por Wi-Fi, modo sin rastro, nombres humanos sin duplicados y burbuja flotante opcional
 - [x] Modos ocultos: solo fotos, portada JPG y GIF (APK)
 - [ ] Validar en telefono fisico: relay Wi-Fi, ffmpeg para GIF/remux, permiso de superposicion, widget/azulejo y modo fantasma
+- [x] Notificacion de exito/error en canal Resultados, permiso de notificaciones proactivo, burbuja rediseñada y firma haptica distintiva

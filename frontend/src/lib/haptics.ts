@@ -1,77 +1,64 @@
-import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
+import { AltoqueDownloader } from "../plugins/altoqueDownloader";
 import { isNativeApp } from "./native";
 
-function vibrate(pattern: number | number[]): void {
+const WEB_PATTERNS = {
+  tap: [16],
+  start: [22, 30, 22, 30, 22, 50, 120],
+  progress: [26],
+  success: [32, 40, 32, 40, 140],
+  error: [90, 55, 90, 55, 190],
+  partial: [36, 36, 36, 36, 72],
+} as const;
+
+type HapticName = keyof typeof WEB_PATTERNS;
+
+function vibrate(pattern: readonly number[]): void {
   if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") {
     return;
   }
   try {
-    navigator.vibrate(pattern);
+    navigator.vibrate(Array.from(pattern));
   } catch {
     /* Optional device feedback. */
   }
 }
 
-async function nativeImpact(style: ImpactStyle): Promise<void> {
+async function nativeHaptic(pattern: HapticName): Promise<void> {
   try {
-    await Haptics.impact({ style });
+    await AltoqueDownloader.haptic({ pattern });
   } catch {
     /* Optional device feedback. */
   }
 }
 
-async function nativeNotify(type: NotificationType): Promise<void> {
-  try {
-    await Haptics.notification({ type });
-  } catch {
-    /* Optional device feedback. */
+function trigger(pattern: HapticName): void {
+  if (isNativeApp()) {
+    void nativeHaptic(pattern);
+    return;
   }
-}
-
-async function nativeVibrate(duration: number): Promise<void> {
-  try {
-    await Haptics.vibrate({ duration });
-  } catch {
-    /* Optional device feedback. */
-  }
+  vibrate(WEB_PATTERNS[pattern]);
 }
 
 export function vibrateTap(): void {
-  if (isNativeApp()) {
-    void nativeImpact(ImpactStyle.Light);
-    return;
-  }
-  vibrate(12);
+  trigger("tap");
+}
+
+export function vibrateStart(): void {
+  trigger("start");
 }
 
 export function vibrateProgress(): void {
-  if (isNativeApp()) {
-    void nativeVibrate(10);
-    return;
-  }
-  vibrate(10);
+  trigger("progress");
 }
 
 export function vibrateSuccess(): void {
-  if (isNativeApp()) {
-    void nativeNotify(NotificationType.Success);
-    return;
-  }
-  vibrate([22, 36, 28]);
+  trigger("success");
 }
 
 export function vibrateError(): void {
-  if (isNativeApp()) {
-    void nativeNotify(NotificationType.Error);
-    return;
-  }
-  vibrate(65);
+  trigger("error");
 }
 
 export function vibratePartial(): void {
-  if (isNativeApp()) {
-    void nativeVibrate(32);
-    return;
-  }
-  vibrate(32);
+  trigger("partial");
 }

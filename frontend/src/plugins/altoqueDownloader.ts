@@ -18,6 +18,8 @@ export type NativeDownloadResult = {
   files: NativeDownloadFile[];
 };
 
+export type HapticPattern = "tap" | "start" | "progress" | "success" | "error" | "partial";
+
 export interface AltoqueDownloaderPlugin {
   download(options: {
     url: string;
@@ -31,6 +33,8 @@ export interface AltoqueDownloaderPlugin {
   stopRelay(): Promise<void>;
   isBubbleEnabled(): Promise<{ enabled: boolean }>;
   openOverlaySettings(): Promise<void>;
+  ensureNotificationPermission(): Promise<{ granted: boolean }>;
+  haptic(options: { pattern: HapticPattern }): Promise<void>;
   addListener(
     eventName: "progress",
     listenerFunc: (event: NativeDownloadProgress) => void,

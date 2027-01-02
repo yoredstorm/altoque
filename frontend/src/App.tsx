@@ -26,6 +26,7 @@ import {
   vibratePartial,
   vibrateError,
   vibrateProgress,
+  vibrateStart,
   vibrateSuccess,
   vibrateTap,
 } from "./lib/haptics";
@@ -285,17 +286,23 @@ export default function App() {
     let removed = false;
     let shareHandle: { remove: () => Promise<void> } | undefined;
     let launchHandle: { remove: () => Promise<void> } | undefined;
-    void AltoqueDownloader.getSharedText()
-      .then((payload) => {
-        if (!removed && payload.text) {
-          void onShared(payload.text);
+    void Promise.all([
+      AltoqueDownloader.getSharedText(),
+      AltoqueDownloader.getLaunchAction(),
+    ])
+      .then(([shared, launch]) => {
+        if (removed) return;
+        let pending = false;
+        if (shared.text) {
+          pending = true;
+          void onShared(shared.text);
         }
-      })
-      .catch(() => undefined);
-    void AltoqueDownloader.getLaunchAction()
-      .then((payload) => {
-        if (!removed && payload.action) {
-          onLaunch(payload.action);
+        if (launch.action) {
+          pending = true;
+          onLaunch(launch.action);
+        }
+        if (!pending) {
+          void AltoqueDownloader.ensureNotificationPermission().catch(() => undefined);
         }
       })
       .catch(() => undefined);
@@ -451,6 +458,7 @@ export default function App() {
         setJobStatus("ANALYZING");
         setMessage("Detectando publicación…");
       }
+      vibrateStart();
       const file = await requestDownloadMany([url], applyProgress, controller.signal, {
         mode,
         retry: task.retry,

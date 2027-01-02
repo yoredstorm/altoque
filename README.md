@@ -64,7 +64,7 @@ El sitio queda en `http://localhost:8088`. Detras de nginx o Render, activa `TRU
 
 ## APK Android
 
-El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.2.0** (`versionCode` incremental).
+El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.2.1** (`versionCode` incremental).
 
 ### Descargar
 
@@ -79,12 +79,13 @@ El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa
 - **Modo fantasma:** al compartir desde Instagram, TikTok u otra app, Al Toque captura el enlace, vuelve automaticamente a la app anterior y descarga en segundo plano. Un aviso breve confirma que sigue trabajando. Si el enlace no es valido, la app se queda abierta para explicar el error.
 - **El boton sale de la app:** agrega el **widget 1x1** de Al Toque a la pantalla de inicio o el **azulejo de Configuracion rapida**; al tocarlo lee el portapapeles, descarga y vuelve solo.
 - **Cola y carruseles:** varios enlaces en espera y fotos individuales, sin ZIP.
-- **Descargas en segundo plano:** mientras descarga se muestra una notificacion de progreso con un *foreground service*. Puedes cambiar de app o apagar la pantalla sin que se corte. Al terminar, la notificacion permite abrir Al Toque o compartir el archivo. En Android 13+ se pide permiso de notificaciones.
+- **Descargas en segundo plano:** mientras descarga se muestra una notificacion de progreso con un *foreground service*. Puedes cambiar de app o apagar la pantalla sin que se corte. Al terminar (o si falla) siempre se publica una notificacion en el canal **Resultados**, tengas o no activa la burbuja flotante; la de exito permite abrir Al Toque o compartir el archivo. El permiso de notificaciones se pide al abrir la app o al primer intento si aun no esta concedido (Android 13+).
+- **Firma haptica:** cada descarga arranca con una vibracion distintiva de tres pulsos cortos y uno fuerte; los avances marcan pulsos secos, el exito termina con un remate ascendente y el error con una vibracion grave doble. En Android usa `VibrationEffect` con amplitudes; en la web usa el mismo patron con `navigator.vibrate`.
 - **Cola que espera la senal:** si no hay conexion al iniciar, el trabajo espera y arranca al volver la red. Si la conexion se cae a mitad de una descarga nativa, se reintenta automaticamente al recuperar senal (hasta 10 minutos de espera por intento).
 - **Motor que se cura solo:** yt-dlp se actualiza en segundo plano una vez por semana y, si una extraccion falla por un cambio de la plataforma, la app actualiza el motor y reintenta una vez antes de rendirse.
 - **Al Toque Relay (QR local):** en el visor toca **Compartir por QR**; otra persona en la misma Wi-Fi escanea el codigo y descarga el archivo directo desde tu telefono, sin nube. El enlace usa un token aleatorio y caduca a los 5 minutos.
 - **Sin rastro:** antes de guardar, las fotos pierden EXIF/GPS/camara/fecha y los videos y audios se remuxean con `-map_metadata -1` sin recomprimir (mejor esfuerzo; si falla, se conserva el original).
-- **Burbuja flotante opcional:** desde Opciones puedes abrir el permiso de superposicion; con el activo, una capsula muestra el progreso sobre otras apps y un toque cancela la descarga.
+- **Burbuja flotante opcional:** desde Opciones puedes abrir el permiso de superposicion; con el activo, una capsula con el estilo de Al Toque muestra un anillo de progreso con porcentaje, el mensaje de la descarga y la pista "Toca para cancelar". Al terminar cambia a verde con check (o rojo con error) durante unos segundos y un toque abre la app. Sin permiso de burbuja, las notificaciones de resultado y error siguen avisando igual.
 - **Nombres humanos y sin duplicados:** los archivos se guardan como `@usuario - titulo [id].mp4` o `Instagram - shortcode - 01.jpg`, sin caracteres invalidos. Si ya existe el mismo nombre y tamano, no se duplica y se avisa.
 - **Guardado por tipo:** fotos en `Pictures/Al Toque`, videos en `Movies/Al Toque`, audio en `Music/Al Toque` y el resto en `Downloads/Al Toque` (se publican con MediaStore en Android 10+). Aparecen en la galeria y en Archivos.
 - **Vista previa ligera:** los videos generan una miniatura nativa. Solo los archivos de hasta 24 MiB se cargan en memoria para el visor; los mayores muestran su miniatura y no arriesgan la memoria del WebView. Los archivos temporales `job-*` se borran al terminar y al abrir la app.
@@ -103,14 +104,14 @@ npm install
 npm run build
 npx cap sync android
 cd android
-.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.2.0
+.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.2.1
 ```
 
 El APK firmado queda en `frontend/android/app/build/outputs/apk/release/app-release.apk`.
 
 ### Publicar con GitHub Actions
 
-`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.1.0` -> `1.1.0`), del input manual o de `1.1.0-dev.<run>`.
+`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.2.1` -> `1.2.1`), del input manual o de `1.2.1-dev.<run>`.
 
 Configura estos secrets en el repo:
 
@@ -129,8 +130,8 @@ keytool -genkeypair -v -keystore frontend/android/app/release.jks -alias altoque
 Luego crea un release:
 
 ```powershell
-git tag -a v1.2.0 -m "Al Toque 1.2.0"
-git push origin v1.2.0
+git tag -a v1.2.1 -m "Al Toque 1.2.1"
+git push origin v1.2.1
 ```
 
 `ci.yml` ademas ejecuta tests, lint, build web, tests unitarios Kotlin y `assembleDebug` en cada push/PR.

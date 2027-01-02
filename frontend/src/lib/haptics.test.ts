@@ -3,6 +3,7 @@ import {
   vibratePartial,
   vibrateError,
   vibrateProgress,
+  vibrateStart,
   vibrateSuccess,
   vibrateTap,
 } from "./haptics";
@@ -11,55 +12,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();
   vi.doUnmock("./native");
-  vi.doUnmock("@capacitor/haptics");
+  vi.doUnmock("../plugins/altoqueDownloader");
 });
 
 describe("native haptics", () => {
-  it("uses the Capacitor plugin on a native app", async () => {
+  it("uses the on-device signature patterns", async () => {
     vi.resetModules();
     vi.doMock("./native", () => ({ isNativeApp: () => true }));
-    const impact = vi.fn(async () => undefined);
-    vi.doMock("@capacitor/haptics", () => ({
-      Haptics: { impact, vibrate: vi.fn(), notification: vi.fn() },
-      ImpactStyle: { Light: "LIGHT" },
-      NotificationType: { Success: "SUCCESS", Error: "ERROR" },
+    const haptic = vi.fn(async () => undefined);
+    vi.doMock("../plugins/altoqueDownloader", () => ({
+      AltoqueDownloader: { haptic },
     }));
-    const { vibrateTap } = await import("./haptics");
+    const { vibrateStart, vibrateSuccess, vibrateError, vibrateTap } = await import("./haptics");
+    vibrateStart();
+    vibrateSuccess();
+    vibrateError();
     vibrateTap();
     await Promise.resolve();
-    expect(impact).toHaveBeenCalled();
+    expect(haptic.mock.calls).toEqual([
+      [{ pattern: "start" }],
+      [{ pattern: "success" }],
+      [{ pattern: "error" }],
+      [{ pattern: "tap" }],
+    ]);
   });
 });
 
 describe("haptics", () => {
-  it("vibrates a double pulse on success when the API exists", () => {
+  it("vibrates the download start signature", () => {
+    const vibrate = vi.fn();
+    vi.stubGlobal("navigator", { ...navigator, vibrate });
+    vibrateStart();
+    expect(vibrate).toHaveBeenCalledWith([22, 30, 22, 30, 22, 50, 120]);
+  });
+
+  it("vibrates a strong pattern on success", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
     vibrateSuccess();
-    expect(vibrate).toHaveBeenCalledWith([22, 36, 28]);
+    expect(vibrate).toHaveBeenCalledWith([32, 40, 32, 40, 140]);
   });
 
-  it("vibrates once on error when the API exists", () => {
+  it("vibrates a heavy double pulse on error", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
     vibrateError();
-    expect(vibrate).toHaveBeenCalledWith(65);
+    expect(vibrate).toHaveBeenCalledWith([90, 55, 90, 55, 190]);
   });
 
-  it("vibrates a short tap and a progress tick", () => {
+  it("vibrates a crisp tap and a progress tick", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
     vibrateTap();
     vibrateProgress();
-    expect(vibrate).toHaveBeenNthCalledWith(1, 12);
-    expect(vibrate).toHaveBeenNthCalledWith(2, 10);
+    expect(vibrate).toHaveBeenNthCalledWith(1, [16]);
+    expect(vibrate).toHaveBeenNthCalledWith(2, [26]);
   });
 
   it("vibrates a partial pulse", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
     vibratePartial();
-    expect(vibrate).toHaveBeenCalledWith(32);
+    expect(vibrate).toHaveBeenCalledWith([36, 36, 36, 36, 72]);
   });
 
   it("does nothing when vibrate is unavailable", () => {
