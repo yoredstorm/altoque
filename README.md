@@ -64,7 +64,7 @@ El sitio queda en `http://localhost:8088`. Detras de nginx o Render, activa `TRU
 
 ## APK Android
 
-El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.2.1** (`versionCode` incremental).
+El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.3.0** (`versionCode` incremental).
 
 ### Descargar
 
@@ -75,23 +75,25 @@ El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa
 ### Que incluye
 
 - **Un solo boton:** lee el portapapeles y descarga; pulsacion larga abre las opciones de formato.
-- **Poderes ocultos (pulsacion larga):** Original, Video 720p, Solo audio M4A, Solo fotos de carrusel, Portada JPG y GIF de los primeros 6 segundos. Las tres ultimas son exclusivas del APK.
-- **Modo fantasma:** al compartir desde Instagram, TikTok u otra app, Al Toque captura el enlace, vuelve automaticamente a la app anterior y descarga en segundo plano. Un aviso breve confirma que sigue trabajando. Si el enlace no es valido, la app se queda abierta para explicar el error.
-- **El boton sale de la app:** agrega el **widget 1x1** de Al Toque a la pantalla de inicio o el **azulejo de Configuracion rapida**; al tocarlo lee el portapapeles, descarga y vuelve solo.
+- **Poderes ocultos (pulsacion larga):** Original, Video 720p, Solo audio M4A, Solo fotos de carrusel, Portada JPG, GIF de los primeros 6 segundos y **Bomba de humo**. Los modos extra son exclusivos del APK.
+- **Nucleo headless:** compartir una publicacion desde Instagram, TikTok u otra app ya **no abre la interfaz**: una actividad transparente captura el enlace, lo encola en el motor nativo y desaparece. El widget 1x1 y el azulejo de Configuracion rapida tambien descargan sin cargar la pantalla. La cola vive en Kotlin con persistencia en disco, sobrevive a cerrar la app o matar el proceso y se reanuda al volver a abrirla o al reiniciar el telefono (mejor esfuerzo segun las restricciones de Android). Las descargas cortadas usan `--continue` de yt-dlp para retomarse.
+- **Live Updates (Android 16+):** en API 36+ la notificacion de progreso usa `Notification.ProgressStyle` y se promueve como Live Update cuando el sistema lo permite: progreso y porcentaje en la barra de estado, pantalla de bloqueo y always-on. En versiones anteriores mantiene la notificacion de progreso clasica.
+- **Bomba de humo (modo efimero):** descarga hasta 24 MiB directo al visor, sin publicar en Galeria ni en Archivos. El archivo temporal se borra apenas se carga en memoria y desaparece al cerrar el visor. No lo registra en el historial de descargas.
+- **Al Toque Relay 2.0 (QR bidireccional):** desde el visor (**Compartir por QR**) o desde Opciones (**Al Toque Remoto**) se abre una pagina local en la misma Wi-Fi. Desde la PC u otro telefono puedes descargar los archivos recientes del telefono o **pegar un enlace para que se descargue en el telefono**. Token aleatorio, caduca a los 5 minutos, sin nube.
+- **Desenvolver enlaces:** resuelve automaticamente envoltorios y acortadores (`l.instagram.com/?u=`, `l.facebook.com/l.php?u=`, `t.co`, `bit.ly`, `tinyurl`, `fb.me`, etc.), siguiendo redirecciones (hasta 5 saltos) y normalizando el enlace final antes de descargar. Funciona al compartir, pegar y desde el Relay.
 - **Cola y carruseles:** varios enlaces en espera y fotos individuales, sin ZIP.
 - **Descargas en segundo plano:** mientras descarga se muestra una notificacion de progreso con un *foreground service*. Puedes cambiar de app o apagar la pantalla sin que se corte. Al terminar (o si falla) siempre se publica una notificacion en el canal **Resultados**, tengas o no activa la burbuja flotante; la de exito permite abrir Al Toque o compartir el archivo. El permiso de notificaciones se pide al abrir la app o al primer intento si aun no esta concedido (Android 13+).
-- **Firma haptica:** cada descarga arranca con una vibracion distintiva de tres pulsos cortos y uno fuerte; los avances marcan pulsos secos, el exito termina con un remate ascendente y el error con una vibracion grave doble. En Android usa `VibrationEffect` con amplitudes; en la web usa el mismo patron con `navigator.vibrate`.
+- **Firma haptica:** la cola nativa dispara la vibracion distintiva de inicio (tres pulsos cortos y uno fuerte), los pulsos de avance, el remate ascendente de exito y la vibracion grave doble de error, tanto en descargas normales como headless. En Android usa `VibrationEffect` con amplitudes; en la web usa `navigator.vibrate`.
 - **Cola que espera la senal:** si no hay conexion al iniciar, el trabajo espera y arranca al volver la red. Si la conexion se cae a mitad de una descarga nativa, se reintenta automaticamente al recuperar senal (hasta 10 minutos de espera por intento).
 - **Motor que se cura solo:** yt-dlp se actualiza en segundo plano una vez por semana y, si una extraccion falla por un cambio de la plataforma, la app actualiza el motor y reintenta una vez antes de rendirse.
-- **Al Toque Relay (QR local):** en el visor toca **Compartir por QR**; otra persona en la misma Wi-Fi escanea el codigo y descarga el archivo directo desde tu telefono, sin nube. El enlace usa un token aleatorio y caduca a los 5 minutos.
 - **Sin rastro:** antes de guardar, las fotos pierden EXIF/GPS/camara/fecha y los videos y audios se remuxean con `-map_metadata -1` sin recomprimir (mejor esfuerzo; si falla, se conserva el original).
 - **Burbuja flotante opcional:** desde Opciones puedes abrir el permiso de superposicion; con el activo, una capsula con el estilo de Al Toque muestra un anillo de progreso con porcentaje, el mensaje de la descarga y la pista "Toca para cancelar". Al terminar cambia a verde con check (o rojo con error) durante unos segundos y un toque abre la app. Sin permiso de burbuja, las notificaciones de resultado y error siguen avisando igual.
 - **Nombres humanos y sin duplicados:** los archivos se guardan como `@usuario - titulo [id].mp4` o `Instagram - shortcode - 01.jpg`, sin caracteres invalidos. Si ya existe el mismo nombre y tamano, no se duplica y se avisa.
 - **Guardado por tipo:** fotos en `Pictures/Al Toque`, videos en `Movies/Al Toque`, audio en `Music/Al Toque` y el resto en `Downloads/Al Toque` (se publican con MediaStore en Android 10+). Aparecen en la galeria y en Archivos.
 - **Vista previa ligera:** los videos generan una miniatura nativa. Solo los archivos de hasta 24 MiB se cargan en memoria para el visor; los mayores muestran su miniatura y no arriesgan la memoria del WebView. Los archivos temporales `job-*` se borran al terminar y al abrir la app.
 - **Auto-actualizacion del APK:** como maximo una vez al dia consulta GitHub Releases; si hay una version mas nueva, muestra una notificacion para descargar el APK. No se repite para la misma version.
-- **Limites:** 500 MB por descarga, 250 MB libres minimos, 10 minutos de timeout, 20 elementos por publicacion. No se evaden DRM, logins ni contenido privado.
-- **Validacion doble:** el frontend valida el enlace y el plugin nativo vuelve a comprobar `https`, hosts soportados, credenciales y puerto. El filtro `VIEW` solo acepta dominios soportados.
+- **Limites:** 500 MB por descarga (24 MiB en modo efimero), 250 MB libres minimos, 10 minutos de timeout, 20 elementos por publicacion, cola nativa de hasta 12 trabajos. No se evaden DRM, logins ni contenido privado.
+- **Validacion y normalizacion:** `PublicationUrl.kt` replica las reglas de publicacion concreta, hosts soportados, `https`, credenciales, puerto y limpieza de parametros de seguimiento; el frontend mantiene su propia validacion. El filtro `VIEW` solo acepta dominios soportados.
 - **Mismo gesto en la PWA:** el manifest ya expone `share_target`, asi que la PWA instalada en Android aparece en el menu Compartir. En iPhone puedes crear un Atajo "Al Toque" que reciba URLs y abra `https://<tu-dominio>/?url=<url>`; el frontend detecta el parametro y descarga automaticamente.
 
 ### Compilar en local
@@ -104,14 +106,14 @@ npm install
 npm run build
 npx cap sync android
 cd android
-.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.2.1
+.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.3.0
 ```
 
 El APK firmado queda en `frontend/android/app/build/outputs/apk/release/app-release.apk`.
 
 ### Publicar con GitHub Actions
 
-`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.2.1` -> `1.2.1`), del input manual o de `1.2.1-dev.<run>`.
+`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.3.0` -> `1.3.0`), del input manual o de `1.3.0-dev.<run>`.
 
 Configura estos secrets en el repo:
 
@@ -130,8 +132,8 @@ keytool -genkeypair -v -keystore frontend/android/app/release.jks -alias altoque
 Luego crea un release:
 
 ```powershell
-git tag -a v1.2.1 -m "Al Toque 1.2.1"
-git push origin v1.2.1
+git tag -a v1.3.0 -m "Al Toque 1.3.0"
+git push origin v1.3.0
 ```
 
 `ci.yml` ademas ejecuta tests, lint, build web, tests unitarios Kotlin y `assembleDebug` en cada push/PR.
@@ -156,16 +158,19 @@ Esta version esta pensada para **una sola instancia**. Los trabajos viven en mem
 
 ## Motor local Android
 
-- `AltoqueDownloaderPlugin.kt`: valida la URL, evita descargas concurrentes, ejecuta yt-dlp en un hilo con timeout, reintenta sin red, se autoactualiza, aplica modos especiales (GIF, portada, solo fotos), quita metadatos, renombra, publica archivos y coordina la notificacion.
-- `DownloadService.kt`: foreground service `dataSync` con notificacion de progreso, notificacion final con acciones de abrir/compartir y burbuja flotante opcional.
-- `RelayServer.kt`: servidor HTTP local efimero con token para compartir por QR en la misma Wi-Fi.
-- `OverlayBubble.kt`: capsula de progreso sobre otras apps (requiere permiso de superposicion).
-- `UpdateChecker.kt`: comparacion de versiones para el aviso de nueva release.
-- `AlToqueTileService.kt` y `AlToqueWidgetProvider.kt`: azulejo de Configuracion rapida y widget 1x1.
+- `NativeDownloadManager.kt`: cola nativa persistente (SharedPreferences JSON) con un solo trabajador, recuperacion tras cierre/reinicio, cancelacion, limpieza de temporales, propagacion de progreso a la UI y disparo de hapticas.
+- `DownloadEngine.kt`: motor de descarga sin dependencia del WebView: yt-dlp, reintentos sin red, autoactualizacion, Instagram, GIF/portada/fotos, modo efimero, limpieza de metadatos, renombrado y publicacion.
+- `CaptureActivity.kt`: actividad transparente para Compartir/Abrir y para pegar desde widget/azulejo; encola y termina sin abrir la interfaz. `BootReceiver.kt` reanuda la cola pendiente al reiniciar/actualizar.
+- `AltoqueDownloaderPlugin.kt`: puente Capacitor delgado hacia la cola nativa, Relay, permisos y haptica de toque.
+- `DownloadService.kt`: foreground service `dataSync` con Live Updates en Android 16+, notificacion de progreso, resultados/errores y accion de compartir.
+- `RelayServer.kt`: servidor HTTP local efimero con token; sirve archivos y recibe enlaces desde la misma Wi-Fi.
+- `OverlayBubble.kt`: capsula de progreso con anillo animado, porcentaje y estado de exito/error (requiere permiso de superposicion).
+- `Haptics.kt`, `EngineMaintenance.kt` y `AppMaintenance.kt`: firma haptica, autoactualizacion de yt-dlp y aviso de nuevas releases.
+- `LinkResolver.kt`, `LinkIntake.kt` y `PublicationUrl.kt`: desarrollo de enlaces envueltos/acortados, extraccion desde texto compartido y validacion/normalizacion de publicaciones.
+- `AlToqueTileService.kt` y `AlToqueWidgetProvider.kt`: azulejo de Configuracion rapida y widget 1x1 que lanzan la captura headless.
 - `MediaPublisher.java`: publica en MediaStore segun el tipo de archivo, evita duplicados identicos y devuelve el nombre final.
 - `InstagramPublicMedia.kt`: respaldo para fotos y carruseles publicos de Instagram.
-- `PublicationUrl.kt`: validacion de `https`, host permitido, puerto y credenciales.
-- `MainActivity.java`: captura Compartir/Abrir con enlace y la accion "pegar" del widget/azulejo; oculta la tarea tras iniciar una descarga automatica.
+- `MainActivity.java`: pantalla principal de la PWA; al volver a primer plano reanuda trabajos pendientes.
 
 ## Limites web
 

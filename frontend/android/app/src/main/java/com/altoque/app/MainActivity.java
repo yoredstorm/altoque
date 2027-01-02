@@ -1,5 +1,6 @@
 package com.altoque.app;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -23,6 +24,19 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleIntent(intent, true);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                NativeDownloadManager.INSTANCE.resumePending(app);
+            } catch (Exception ignored) {
+                // Pending jobs stay persisted for the next attempt.
+            }
+        }, "altoque-resume").start();
     }
 
     public boolean canAutoHideOnDownload() {

@@ -23,12 +23,13 @@ export type HapticPattern = "tap" | "start" | "progress" | "success" | "error" |
 export interface AltoqueDownloaderPlugin {
   download(options: {
     url: string;
-    mode?: "auto" | "compact" | "audio" | "gif" | "frame" | "photos";
+    mode?: "auto" | "compact" | "audio" | "gif" | "frame" | "photos" | "ephemeral";
   }): Promise<NativeDownloadResult>;
   cancel(): Promise<void>;
   cleanup(): Promise<void>;
   getSharedText(): Promise<{ text: string }>;
   getLaunchAction(): Promise<{ action: string }>;
+  resolveUrl(options: { url: string }): Promise<{ url: string }>;
   startRelay(): Promise<{ url: string; seconds: number }>;
   stopRelay(): Promise<void>;
   isBubbleEnabled(): Promise<{ enabled: boolean }>;

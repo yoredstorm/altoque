@@ -31,9 +31,9 @@ async function nativeHaptic(pattern: HapticName): Promise<void> {
   }
 }
 
-function trigger(pattern: HapticName): void {
+function trigger(pattern: HapticName, native = true): void {
   if (isNativeApp()) {
-    void nativeHaptic(pattern);
+    if (native) void nativeHaptic(pattern);
     return;
   }
   vibrate(WEB_PATTERNS[pattern]);
@@ -44,15 +44,16 @@ export function vibrateTap(): void {
 }
 
 export function vibrateStart(): void {
-  trigger("start");
+  // On Android the native queue owns the download lifecycle haptics.
+  trigger("start", false);
 }
 
 export function vibrateProgress(): void {
-  trigger("progress");
+  trigger("progress", false);
 }
 
 export function vibrateSuccess(): void {
-  trigger("success");
+  trigger("success", false);
 }
 
 export function vibrateError(): void {

@@ -92,7 +92,7 @@ export type JobHandle = {
   requestId: string;
 };
 
-export type Mode = "auto" | "compact" | "audio" | "gif" | "frame" | "photos";
+export type Mode = "auto" | "compact" | "audio" | "gif" | "frame" | "photos" | "ephemeral";
 export type Options = {
   mode?: Mode;
   handoff?: boolean;
@@ -173,7 +173,18 @@ async function downloadNative(
   signal?: AbortSignal,
   options: Options = {},
 ): Promise<DownloadOutcome> {
-  const url = validatePublicationUrl(urls[0] ?? "");
+  const rawUrl = urls[0] ?? "";
+  let url: string;
+  try {
+    url = validatePublicationUrl(rawUrl);
+  } catch (originalError) {
+    try {
+      const resolved = await AltoqueDownloader.resolveUrl({ url: rawUrl });
+      url = validatePublicationUrl(resolved.url);
+    } catch (resolveError) {
+      throw resolveError instanceof Error ? resolveError : originalError;
+    }
+  }
   const progressHandle = await AltoqueDownloader.addListener("progress", (event) => {
     onProgress?.({
       message: event.message,

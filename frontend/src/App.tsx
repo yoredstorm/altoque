@@ -500,29 +500,32 @@ export default function App() {
         if (url && file.missing?.length) setRetry({ url, mode: "auto", retry: file.missing });
         vibratePartial();
       } else {
-        if (url) remember(url, mode);
+        if (url && mode !== "ephemeral") remember(url, mode);
         setPhase("success");
-        setMessage(
-          file.savedViaBrowser
-            ? "Descarga iniciada. Revisa las descargas del navegador."
-            : formatSuccessMessage({
-                platform: url ? detectPlatform(url) : "Al Toque",
-                filename: file.filename,
-                size: file.size,
-              }),
-        );
+        const reasonText =
+          mode === "ephemeral"
+            ? "Archivo efímero listo. Solo en el visor."
+            : file.savedViaBrowser
+              ? "Descarga iniciada. Revisa las descargas del navegador."
+              : formatSuccessMessage({
+                  platform: url ? detectPlatform(url) : "Al Toque",
+                  filename: file.filename,
+                  size: file.size,
+                });
+        setMessage(reasonText);
         vibrateSuccess();
       }
     } catch (error) {
       pause = true;
       setPercent(null);
-      if (controller.signal.aborted) {
+      const failure = error instanceof Error ? error.message : "No se pudo descargar.";
+      if (controller.signal.aborted || failure.toLowerCase().includes("cancelad")) {
         setMedia([]);
         setViewer(null);
         setPhase("cancelled");
         setMessage("Descarga cancelada");
       } else {
-        const reason = error instanceof Error ? error.message : "No se pudo descargar.";
+        const reason = failure;
         if (current && (error instanceof TypeError || reason.includes("seguimiento"))) {
           setPending(current);
           current = undefined;

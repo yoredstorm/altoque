@@ -71,6 +71,55 @@ describe("requestDownloadMany native", () => {
     expect(fetchMock.mock.calls.every((call) => !String(call[0]).includes("/api/"))).toBe(true);
   });
 
+  it("resolves wrapped links through the native resolver before downloading", async () => {
+    vi.resetModules();
+    vi.doMock("./native", () => ({ isNativeApp: () => true }));
+    vi.doMock("./nativeUrl", () => ({
+      validatePublicationUrl: (url: string) => {
+        if (url.includes("t.co")) throw new Error("wrapped");
+        return url;
+      },
+    }));
+    const resolveUrl = vi.fn(async () => ({
+      url: "https://www.instagram.com/reel/AbCdEf123/",
+    }));
+    const download = vi.fn(async () => ({
+      files: [
+        {
+          path: "/tmp/clip.mp4",
+          webPath: "/tmp/clip.mp4",
+          filename: "clip.mp4",
+          mimeType: "video/mp4",
+          size: 4,
+        },
+      ],
+    }));
+    const cleanup = vi.fn(async () => undefined);
+    vi.doMock("../plugins/altoqueDownloader", () => ({
+      AltoqueDownloader: {
+        download,
+        cancel: vi.fn(),
+        cleanup,
+        resolveUrl,
+        addListener: vi.fn(async () => ({ remove: vi.fn() })),
+      },
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        blob: async () => new Blob(["data"], { type: "video/mp4" }),
+      })),
+    );
+    const { requestDownloadMany: nativeDownload } = await import("./download");
+    const result = await nativeDownload(["https://t.co/abc"]);
+    expect(resolveUrl).toHaveBeenCalledWith({ url: "https://t.co/abc" });
+    expect(download).toHaveBeenCalledWith(
+      expect.objectContaining({ url: "https://www.instagram.com/reel/AbCdEf123/" }),
+    );
+    expect(result.savedToDevice).toBe(true);
+  });
+
   it("skips large previews and keeps the native poster for big videos", async () => {
     vi.resetModules();
     vi.doMock("./native", () => ({ isNativeApp: () => true }));

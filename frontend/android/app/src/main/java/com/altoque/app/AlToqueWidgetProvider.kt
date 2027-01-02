@@ -14,13 +14,9 @@ class AlToqueWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         for (widgetId in appWidgetIds) {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                action = Intent.ACTION_MAIN
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra(MainActivity.EXTRA_ACTION, MainActivity.ACTION_PASTE)
+            val intent = Intent(context, CaptureActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(CaptureActivity.EXTRA_ACTION, CaptureActivity.ACTION_PASTE)
             }
             val pending = PendingIntent.getActivity(
                 context,

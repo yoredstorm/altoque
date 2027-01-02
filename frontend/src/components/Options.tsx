@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { Mode } from "../lib/download";
 import { isNativeApp } from "../lib/native";
 import { AltoqueDownloader } from "../plugins/altoqueDownloader";
+import NativeRelay from "./NativeRelay";
 
 export default function Options({ choose, close }: { choose: (mode: Mode) => void; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const native = isNativeApp();
   const [bubble, setBubble] = useState(false);
+  const [relayOpen, setRelayOpen] = useState(false);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -51,17 +53,26 @@ export default function Options({ choose, close }: { choose: (mode: Mode) => voi
             <button type="button" onClick={() => choose("gif")}>
               GIF · primeros 6 s
             </button>
+            <button type="button" onClick={() => choose("ephemeral")}>
+              Bomba de humo · solo visor (24 MiB)
+            </button>
           </>
         )}
       </div>
       {native && (
-        <button
-          type="button"
-          className="text-btn"
-          onClick={() => void AltoqueDownloader.openOverlaySettings().catch(() => undefined)}
-        >
-          {bubble ? "Burbuja flotante · activada" : "Activar burbuja flotante"}
-        </button>
+        <>
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() => void AltoqueDownloader.openOverlaySettings().catch(() => undefined)}
+          >
+            {bubble ? "Burbuja flotante · activada" : "Activar burbuja flotante"}
+          </button>
+          <button type="button" className="text-btn" onClick={() => setRelayOpen((value) => !value)}>
+            {relayOpen ? "Ocultar Al Toque Remoto" : "Al Toque Remoto · recibir enlace"}
+          </button>
+          {relayOpen && <NativeRelay close={() => setRelayOpen(false)} />}
+        </>
       )}
       <small>Según disponibilidad en la publicación.</small>
       <button type="button" className="text-btn" onClick={close}>

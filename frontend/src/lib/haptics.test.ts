@@ -23,16 +23,18 @@ describe("native haptics", () => {
     vi.doMock("../plugins/altoqueDownloader", () => ({
       AltoqueDownloader: { haptic },
     }));
-    const { vibrateStart, vibrateSuccess, vibrateError, vibrateTap } = await import("./haptics");
+    const { vibrateStart, vibrateProgress, vibrateSuccess, vibrateError, vibratePartial, vibrateTap } =
+      await import("./haptics");
     vibrateStart();
+    vibrateProgress();
     vibrateSuccess();
     vibrateError();
+    vibratePartial();
     vibrateTap();
     await Promise.resolve();
     expect(haptic.mock.calls).toEqual([
-      [{ pattern: "start" }],
-      [{ pattern: "success" }],
       [{ pattern: "error" }],
+      [{ pattern: "partial" }],
       [{ pattern: "tap" }],
     ]);
   });

@@ -53,18 +53,29 @@ class DownloadService : Service() {
         @Volatile private var percent: Int? = null
         @Volatile private var running = false
 
-        fun start(context: Context, initialMessage: String) {
+        val isRunning: Boolean
+            get() = running
+
+        @Synchronized
+        fun start(context: Context, initialMessage: String): Boolean {
+            val app = context.applicationContext
+            if (running) {
+                update(app, initialMessage, null)
+                return true
+            }
             message = initialMessage
             percent = null
             running = true
-            ensureChannel(context)
-            cancelSafely(context, DONE_ID)
-            cancelSafely(context, FAIL_ID)
-            try {
-                ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+            ensureChannel(app)
+            cancelSafely(app, DONE_ID)
+            cancelSafely(app, FAIL_ID)
+            return try {
+                ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java))
+                true
             } catch (_: Exception) {
-                // If the system refuses the foreground service, the download still runs while visible.
+                // If the system refuses the foreground service, leave the job queued.
                 running = false
+                false
             }
         }
 
@@ -76,31 +87,28 @@ class DownloadService : Service() {
             OverlayBubble.show(context, nextMessage, nextPercent)
         }
 
-        fun stop(context: Context) {
-            running = false
-            OverlayBubble.hide()
-            context.stopService(Intent(context, DownloadService::class.java))
-            cancelSafely(context, PROGRESS_ID)
-        }
-
-        fun finish(context: Context, successMessage: String?, uris: List<Uri>) {
-            running = false
+        fun postResult(context: Context, successMessage: String?, uris: List<Uri>) {
+            val app = context.applicationContext
             val message = successMessage ?: "Archivo guardado."
-            OverlayBubble.complete(context, message, true)
-            context.stopService(Intent(context, DownloadService::class.java))
-            cancelSafely(context, PROGRESS_ID)
-            ensureChannel(context)
-            notifySafely(context, DONE_ID, buildDone(context, message, uris))
+            ensureChannel(app)
+            OverlayBubble.complete(app, message, true)
+            notifySafely(app, DONE_ID, buildDone(app, message, uris))
         }
 
-        fun fail(context: Context, failureMessage: String) {
-            running = false
+        fun postFailure(context: Context, failureMessage: String) {
+            val app = context.applicationContext
             val message = failureMessage.ifBlank { "No se pudo descargar este enlace." }
-            OverlayBubble.complete(context, message, false)
-            context.stopService(Intent(context, DownloadService::class.java))
-            cancelSafely(context, PROGRESS_ID)
-            ensureChannel(context)
-            notifySafely(context, FAIL_ID, buildFailure(context, message))
+            ensureChannel(app)
+            OverlayBubble.complete(app, message, false)
+            notifySafely(app, FAIL_ID, buildFailure(app, message))
+        }
+
+        fun stop(context: Context, hideBubble: Boolean = true) {
+            val app = context.applicationContext
+            running = false
+            if (hideBubble) OverlayBubble.hide()
+            app.stopService(Intent(app, DownloadService::class.java))
+            cancelSafely(app, PROGRESS_ID)
         }
 
         private fun ensureChannel(context: Context) {
@@ -132,6 +140,9 @@ class DownloadService : Service() {
 
         private fun buildProgress(context: Context): Notification {
             val p = percent
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                return buildLiveProgress(context, p)
+            }
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_download)
                 .setContentTitle("Al Toque")
@@ -146,6 +157,34 @@ class DownloadService : Service() {
                 builder.setProgress(0, 0, true)
             } else {
                 builder.setProgress(100, p.coerceIn(0, 100), false)
+            }
+            return builder.build()
+        }
+
+        @androidx.annotation.RequiresApi(Build.VERSION_CODES.BAKLAVA)
+        private fun buildLiveProgress(context: Context, p: Int?): Notification {
+            val clamped = p?.coerceIn(0, 100)
+            val style = Notification.ProgressStyle()
+                .setProgress(clamped ?: 0)
+                .setProgressIndeterminate(clamped == null)
+                .setStyledByProgress(true)
+                .addProgressSegment(
+                    Notification.ProgressStyle.Segment(100).setColor(0xFFFF3D6E.toInt()),
+                )
+            val builder = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle("Al Toque")
+                .setContentText(message)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setContentIntent(openApp(context))
+                .setColor(0xFFFF3D6E.toInt())
+                .setShortCriticalText(if (clamped == null) "Al Toque" else "$clamped%")
+                .setStyle(style)
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager?.canPostPromotedNotifications() == true) {
+                builder.setFlag(Notification.FLAG_PROMOTED_ONGOING, true)
             }
             return builder.build()
         }
