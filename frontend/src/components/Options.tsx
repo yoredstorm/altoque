@@ -66,7 +66,16 @@ export default function Options({ choose, close }: { choose: (mode: Mode) => voi
             className="text-btn"
             onClick={() => void AltoqueDownloader.openOverlaySettings().catch(() => undefined)}
           >
-            {bubble ? "Burbuja flotante · activada" : "Activar burbuja flotante"}
+            {bubble ? "Isla dinámica · activada" : "Activar isla dinámica de progreso"}
+          </button>
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() =>
+              void AltoqueDownloader.openLiveUpdatesSettings().catch(() => undefined)
+            }
+          >
+            Live Updates (Android 16) · ajustes
           </button>
           <button type="button" className="text-btn" onClick={() => setRelayOpen((value) => !value)}>
             {relayOpen ? "Ocultar Al Toque Remoto" : "Al Toque Remoto · recibir enlace"}

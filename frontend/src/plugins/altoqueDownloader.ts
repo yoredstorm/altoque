@@ -34,6 +34,7 @@ export interface AltoqueDownloaderPlugin {
   stopRelay(): Promise<void>;
   isBubbleEnabled(): Promise<{ enabled: boolean }>;
   openOverlaySettings(): Promise<void>;
+  openLiveUpdatesSettings(): Promise<void>;
   ensureNotificationPermission(): Promise<{ granted: boolean }>;
   haptic(options: { pattern: HapticPattern }): Promise<void>;
   addListener(

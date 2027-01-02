@@ -129,6 +129,24 @@ class AltoqueDownloaderPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openLiveUpdatesSettings(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
+            call.reject("Live Updates requiere Android 16 o superior.")
+            return
+        }
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve()
+        } catch (_: Exception) {
+            call.reject("No se pudo abrir los ajustes de Live Updates.")
+        }
+    }
+
+    @PluginMethod
     fun openOverlaySettings(call: PluginCall) {
         try {
             val intent = Intent(

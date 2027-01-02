@@ -69,7 +69,7 @@ Dailymotion, Tumblr, Twitch Clips, Snapchat Spotlight y Kwai no se agregaron.
 
 ## 5. Resultados ejecutados en esta sesion
 
-Revision 2027-01-02 (app Android 1.3.0):
+Revision 2027-01-02 (app Android 1.3.1):
 
 - `pytest backend -q`: 118 passed, 1 skipped
 - `npm test` en frontend: 62 passed
@@ -122,3 +122,4 @@ No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pru
 - [x] Live Updates Android 16 (`ProgressStyle` + promocion), modo Bomba de humo efimero (24 MiB)
 - [x] Relay 2.0 bidireccional y desarrollo de enlaces envueltos/acortados
 - [ ] Validar en telefono fisico: Live Updates en Android 16, captura headless, cola tras reinicio, Bomba de humo y envio de enlaces desde el Relay
+- [x] Live Updates corregido: permiso POST_PROMOTED_NOTIFICATIONS, setRequestPromotedOngoing, ProgressStyle compatible; isla overlay centrada arriba con animacion de apertura/cierre y pulso

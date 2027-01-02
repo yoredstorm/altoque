@@ -24,7 +24,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 
 private const val BG_START = 0xFF261C20.toInt()
 private const val BG_END = 0xFF12100E.toInt()
@@ -60,6 +62,7 @@ object OverlayBubble {
     private var appContext: Context? = null
     private var capsule: CapsuleView? = null
     private var attached = false
+    private var animatingOut = false
     private var hideRunnable: Runnable? = null
     @Volatile var onTap: (() -> Unit)? = null
 
@@ -73,8 +76,14 @@ object OverlayBubble {
             try {
                 cancelScheduledHide()
                 val view = ensureView(app)
+                val wasResult = view.isResultMode
                 view.setProgressState(message, percent)
-                ensureAttached(app, view)
+                if (ensureAttached(app, view)) {
+                    animateIn(view)
+                } else {
+                    cancelOut(view)
+                    if (wasResult) pulse(view)
+                }
             } catch (_: Exception) {
                 // The overlay is optional; never interrupt the download for it.
             }
@@ -93,12 +102,17 @@ object OverlayBubble {
                 cancelScheduledHide()
                 val view = ensureView(app)
                 view.setResultState(message, ok)
-                ensureAttached(app, view)
-                val hide = Runnable { hideNow() }
+                if (ensureAttached(app, view)) {
+                    animateIn(view)
+                } else {
+                    cancelOut(view)
+                    pulse(view)
+                }
+                val hide = Runnable { animateOut() }
                 hideRunnable = hide
                 handler.postDelayed(hide, RESULT_MS)
             } catch (_: Exception) {
-                hideNow()
+                detachNow()
             }
         }
     }
@@ -106,7 +120,7 @@ object OverlayBubble {
     fun hide() {
         handler.post {
             cancelScheduledHide()
-            hideNow()
+            animateOut()
         }
     }
 
@@ -117,19 +131,95 @@ object OverlayBubble {
         }
     }
 
-    private fun ensureAttached(app: Context, view: CapsuleView) {
-        if (attached) return
+    private fun ensureAttached(app: Context, view: CapsuleView): Boolean {
+        if (attached) return false
+        view.animate().cancel()
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.translationY = 0f
         val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         wm.addView(view, layoutParams(app))
         attached = true
+        animatingOut = false
+        return true
     }
 
-    private fun cancelScheduledHide() {
-        hideRunnable?.let { handler.removeCallbacks(it) }
-        hideRunnable = null
+    private fun animateIn(view: CapsuleView) {
+        val app = appContext ?: return
+        view.animate().cancel()
+        view.scaleX = 0.32f
+        view.scaleY = 0.56f
+        view.alpha = 0f
+        view.translationY = -dp(app, 18f).toFloat()
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(360L)
+            .setInterpolator(OvershootInterpolator(1.1f))
+            .start()
     }
 
-    private fun hideNow() {
+    private fun pulse(view: CapsuleView) {
+        view.animate().cancel()
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.translationY = 0f
+        view.animate()
+            .scaleX(1.06f)
+            .scaleY(1.06f)
+            .setDuration(130L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(260L)
+                    .setInterpolator(OvershootInterpolator(1.2f))
+                    .start()
+            }
+            .start()
+    }
+
+    private fun cancelOut(view: CapsuleView) {
+        if (!animatingOut) return
+        view.animate().cancel()
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.translationY = 0f
+        animatingOut = false
+    }
+
+    private fun animateOut() {
+        cancelScheduledHide()
+        val app = appContext
+        val view = capsule
+        if (!attached || app == null || view == null) {
+            detachNow()
+            return
+        }
+        view.animate().cancel()
+        animatingOut = true
+        view.animate()
+            .scaleX(0.34f)
+            .scaleY(0.58f)
+            .alpha(0f)
+            .translationY(-dp(app, 16f).toFloat())
+            .setDuration(220L)
+            .setInterpolator(AccelerateInterpolator())
+            .withEndAction {
+                if (animatingOut) {
+                    detachNow()
+                }
+            }
+            .start()
+    }
+
+    private fun detachNow() {
         val app = appContext
         val view = capsule
         if (attached && app != null && view != null) {
@@ -141,6 +231,19 @@ object OverlayBubble {
             }
         }
         attached = false
+        animatingOut = false
+        if (view != null) {
+            view.animate().cancel()
+            view.alpha = 1f
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.translationY = 0f
+        }
+    }
+
+    private fun cancelScheduledHide() {
+        hideRunnable?.let { handler.removeCallbacks(it) }
+        hideRunnable = null
     }
 
     private fun layoutParams(context: Context): WindowManager.LayoutParams {
@@ -159,9 +262,18 @@ object OverlayBubble {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = dp(context, 12f)
-            y = dp(context, 102f)
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = statusBarHeight(context) + dp(context, 10f)
+        }
+    }
+
+    private fun statusBarHeight(context: Context): Int {
+        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) {
+            context.resources.getDimensionPixelSize(id)
+        } else {
+            dp(context, 24f)
         }
     }
 
@@ -170,6 +282,8 @@ object OverlayBubble {
 
     private class CapsuleView(context: Context) : View(context) {
         var onProgressTap: (() -> Unit)? = null
+        val isResultMode: Boolean
+            get() = mode == MODE_RESULT
 
         private val density = resources.displayMetrics.density
         private val radius = dp(23f)

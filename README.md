@@ -64,7 +64,7 @@ El sitio queda en `http://localhost:8088`. Detras de nginx o Render, activa `TRU
 
 ## APK Android
 
-El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.3.0** (`versionCode` incremental).
+El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.3.1** (`versionCode` incremental).
 
 ### Descargar
 
@@ -77,7 +77,7 @@ El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa
 - **Un solo boton:** lee el portapapeles y descarga; pulsacion larga abre las opciones de formato.
 - **Poderes ocultos (pulsacion larga):** Original, Video 720p, Solo audio M4A, Solo fotos de carrusel, Portada JPG, GIF de los primeros 6 segundos y **Bomba de humo**. Los modos extra son exclusivos del APK.
 - **Nucleo headless:** compartir una publicacion desde Instagram, TikTok u otra app ya **no abre la interfaz**: una actividad transparente captura el enlace, lo encola en el motor nativo y desaparece. El widget 1x1 y el azulejo de Configuracion rapida tambien descargan sin cargar la pantalla. La cola vive en Kotlin con persistencia en disco, sobrevive a cerrar la app o matar el proceso y se reanuda al volver a abrirla o al reiniciar el telefono (mejor esfuerzo segun las restricciones de Android). Las descargas cortadas usan `--continue` de yt-dlp para retomarse.
-- **Live Updates (Android 16+):** en API 36+ la notificacion de progreso usa `Notification.ProgressStyle` y se promueve como Live Update cuando el sistema lo permite: progreso y porcentaje en la barra de estado, pantalla de bloqueo y always-on. En versiones anteriores mantiene la notificacion de progreso clasica.
+- **Live Updates (Android 16+):** en API 36+ la notificacion de progreso usa `NotificationCompat.ProgressStyle`, declara el permiso `POST_PROMOTED_NOTIFICATIONS` y solicita promocion con `setRequestPromotedOngoing(true)` (el sistema decide si la promueve segun permisos y ajustes del usuario): progreso y porcentaje en la barra de estado, pantalla de bloqueo y always-on. En Opciones hay un acceso directo a los ajustes de Live Updates; en versiones anteriores mantiene la notificacion de progreso clasica.
 - **Bomba de humo (modo efimero):** descarga hasta 24 MiB directo al visor, sin publicar en Galeria ni en Archivos. El archivo temporal se borra apenas se carga en memoria y desaparece al cerrar el visor. No lo registra en el historial de descargas.
 - **Al Toque Relay 2.0 (QR bidireccional):** desde el visor (**Compartir por QR**) o desde Opciones (**Al Toque Remoto**) se abre una pagina local en la misma Wi-Fi. Desde la PC u otro telefono puedes descargar los archivos recientes del telefono o **pegar un enlace para que se descargue en el telefono**. Token aleatorio, caduca a los 5 minutos, sin nube.
 - **Desenvolver enlaces:** resuelve automaticamente envoltorios y acortadores (`l.instagram.com/?u=`, `l.facebook.com/l.php?u=`, `t.co`, `bit.ly`, `tinyurl`, `fb.me`, etc.), siguiendo redirecciones (hasta 5 saltos) y normalizando el enlace final antes de descargar. Funciona al compartir, pegar y desde el Relay.
@@ -87,7 +87,7 @@ El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa
 - **Cola que espera la senal:** si no hay conexion al iniciar, el trabajo espera y arranca al volver la red. Si la conexion se cae a mitad de una descarga nativa, se reintenta automaticamente al recuperar senal (hasta 10 minutos de espera por intento).
 - **Motor que se cura solo:** yt-dlp se actualiza en segundo plano una vez por semana y, si una extraccion falla por un cambio de la plataforma, la app actualiza el motor y reintenta una vez antes de rendirse.
 - **Sin rastro:** antes de guardar, las fotos pierden EXIF/GPS/camara/fecha y los videos y audios se remuxean con `-map_metadata -1` sin recomprimir (mejor esfuerzo; si falla, se conserva el original).
-- **Burbuja flotante opcional:** desde Opciones puedes abrir el permiso de superposicion; con el activo, una capsula con el estilo de Al Toque muestra un anillo de progreso con porcentaje, el mensaje de la descarga y la pista "Toca para cancelar". Al terminar cambia a verde con check (o rojo con error) durante unos segundos y un toque abre la app. Sin permiso de burbuja, las notificaciones de resultado y error siguen avisando igual.
+- **Isla dinámica de progreso (overlay opcional):** desde Opciones puedes abrir el permiso de superposicion; con el activo, una isla centrada arriba (debajo de la barra de estado) se abre con animacion elastica desde una capsula pequena, muestra un anillo de progreso con porcentaje, el mensaje de la descarga y la pista "Toca para cancelar". Al terminar hace un pulso y cambia a verde con check (o rojo con error) durante unos segundos; un toque abre la app. Al ocultarse se contrae y se desvanece. Sin permiso de isla, las notificaciones de resultado y error siguen avisando igual. Es independiente del Live Update del sistema Android 16.
 - **Nombres humanos y sin duplicados:** los archivos se guardan como `@usuario - titulo [id].mp4` o `Instagram - shortcode - 01.jpg`, sin caracteres invalidos. Si ya existe el mismo nombre y tamano, no se duplica y se avisa.
 - **Guardado por tipo:** fotos en `Pictures/Al Toque`, videos en `Movies/Al Toque`, audio en `Music/Al Toque` y el resto en `Downloads/Al Toque` (se publican con MediaStore en Android 10+). Aparecen en la galeria y en Archivos.
 - **Vista previa ligera:** los videos generan una miniatura nativa. Solo los archivos de hasta 24 MiB se cargan en memoria para el visor; los mayores muestran su miniatura y no arriesgan la memoria del WebView. Los archivos temporales `job-*` se borran al terminar y al abrir la app.
@@ -106,14 +106,14 @@ npm install
 npm run build
 npx cap sync android
 cd android
-.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.3.0
+.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.3.1
 ```
 
 El APK firmado queda en `frontend/android/app/build/outputs/apk/release/app-release.apk`.
 
 ### Publicar con GitHub Actions
 
-`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.3.0` -> `1.3.0`), del input manual o de `1.3.0-dev.<run>`.
+`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.3.1` -> `1.3.1`), del input manual o de `1.3.1-dev.<run>`.
 
 Configura estos secrets en el repo:
 
@@ -132,8 +132,8 @@ keytool -genkeypair -v -keystore frontend/android/app/release.jks -alias altoque
 Luego crea un release:
 
 ```powershell
-git tag -a v1.3.0 -m "Al Toque 1.3.0"
-git push origin v1.3.0
+git tag -a v1.3.1 -m "Al Toque 1.3.1"
+git push origin v1.3.1
 ```
 
 `ci.yml` ademas ejecuta tests, lint, build web, tests unitarios Kotlin y `assembleDebug` en cada push/PR.

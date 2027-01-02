@@ -139,10 +139,7 @@ class DownloadService : Service() {
         }
 
         private fun buildProgress(context: Context): Notification {
-            val p = percent
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                return buildLiveProgress(context, p)
-            }
+            val clamped = percent?.coerceIn(0, 100)
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_download)
                 .setContentTitle("Al Toque")
@@ -152,39 +149,24 @@ class DownloadService : Service() {
                 .setSilent(true)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setColor(0xFFFF3D6E.toInt())
                 .setContentIntent(openApp(context))
-            if (p == null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                val style = NotificationCompat.ProgressStyle()
+                    .setProgress(clamped ?: 0)
+                    .setProgressIndeterminate(clamped == null)
+                    .setStyledByProgress(true)
+                    .addProgressSegment(
+                        NotificationCompat.ProgressStyle.Segment(100).setColor(0xFFFF3D6E.toInt()),
+                    )
+                builder
+                    .setStyle(style)
+                    .setShortCriticalText(if (clamped == null) "Al Toque" else "$clamped%")
+                    .setRequestPromotedOngoing(true)
+            } else if (clamped == null) {
                 builder.setProgress(0, 0, true)
             } else {
-                builder.setProgress(100, p.coerceIn(0, 100), false)
-            }
-            return builder.build()
-        }
-
-        @androidx.annotation.RequiresApi(Build.VERSION_CODES.BAKLAVA)
-        private fun buildLiveProgress(context: Context, p: Int?): Notification {
-            val clamped = p?.coerceIn(0, 100)
-            val style = Notification.ProgressStyle()
-                .setProgress(clamped ?: 0)
-                .setProgressIndeterminate(clamped == null)
-                .setStyledByProgress(true)
-                .addProgressSegment(
-                    Notification.ProgressStyle.Segment(100).setColor(0xFFFF3D6E.toInt()),
-                )
-            val builder = Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_download)
-                .setContentTitle("Al Toque")
-                .setContentText(message)
-                .setOnlyAlertOnce(true)
-                .setOngoing(true)
-                .setCategory(Notification.CATEGORY_PROGRESS)
-                .setContentIntent(openApp(context))
-                .setColor(0xFFFF3D6E.toInt())
-                .setShortCriticalText(if (clamped == null) "Al Toque" else "$clamped%")
-                .setStyle(style)
-            val manager = context.getSystemService(NotificationManager::class.java)
-            if (manager?.canPostPromotedNotifications() == true) {
-                builder.setFlag(Notification.FLAG_PROMOTED_ONGOING, true)
+                builder.setProgress(100, clamped, false)
             }
             return builder.build()
         }
