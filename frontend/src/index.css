@@ -979,6 +979,8 @@ a.text-btn {
   background: var(--table-raised);
   color: var(--text-primary);
   max-width: min(90vw, 360px);
+  max-height: 90dvh;
+  overflow-y: auto;
 }
 
 .options::backdrop {

@@ -72,6 +72,27 @@ function catchDelay(): number {
   return CATCH_MS;
 }
 
+function waitUntilOnline(signal: AbortSignal): Promise<void> {
+  if (typeof navigator === "undefined" || navigator.onLine !== false) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      window.removeEventListener("online", onOnline);
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onOnline = () => {
+      if (navigator.onLine === false) return;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    window.addEventListener("online", onOnline);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function triggerDownloadParts(parts: DownloadPart[], signal: AbortSignal): Promise<void> {
   for (const part of parts) {
     signal.throwIfAborted();
@@ -234,6 +255,11 @@ export default function App() {
   }, [installOpen]);
   const onShared = useEffectEvent(catchAndDownload);
   const onExternalText = useEffectEvent(downloadFromText);
+  const onLaunch = useEffectEvent((action: string) => {
+    if (action === "paste") {
+      void handlePasteAndDownload();
+    }
+  });
 
   useEffect(() => {
     if (receive) {
@@ -257,11 +283,19 @@ export default function App() {
       return;
     }
     let removed = false;
-    let handle: { remove: () => Promise<void> } | undefined;
+    let shareHandle: { remove: () => Promise<void> } | undefined;
+    let launchHandle: { remove: () => Promise<void> } | undefined;
     void AltoqueDownloader.getSharedText()
       .then((payload) => {
         if (!removed && payload.text) {
           void onShared(payload.text);
+        }
+      })
+      .catch(() => undefined);
+    void AltoqueDownloader.getLaunchAction()
+      .then((payload) => {
+        if (!removed && payload.action) {
+          onLaunch(payload.action);
         }
       })
       .catch(() => undefined);
@@ -270,11 +304,19 @@ export default function App() {
         void onShared(event.text);
       }
     }).then((listener) => {
-      handle = listener;
+      shareHandle = listener;
+    });
+    void AltoqueDownloader.addListener("launch", (event) => {
+      if (event.action) {
+        onLaunch(event.action);
+      }
+    }).then((listener) => {
+      launchHandle = listener;
     });
     return () => {
       removed = true;
-      void handle?.remove();
+      void shareHandle?.remove();
+      void launchHandle?.remove();
     };
   }, [receive]);
 
@@ -402,6 +444,13 @@ export default function App() {
     setPercent(null);
     let pause = false;
     try {
+      if (!isNativeApp() && navigator.onLine === false) {
+        setJobStatus("QUEUED");
+        setMessage("Sin conexión. Se descargará al volver la señal.");
+        await waitUntilOnline(controller.signal);
+        setJobStatus("ANALYZING");
+        setMessage("Detectando publicación…");
+      }
       const file = await requestDownloadMany([url], applyProgress, controller.signal, {
         mode,
         retry: task.retry,

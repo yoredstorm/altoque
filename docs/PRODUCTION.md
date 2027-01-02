@@ -69,13 +69,13 @@ Dailymotion, Tumblr, Twitch Clips, Snapchat Spotlight y Kwai no se agregaron.
 
 ## 5. Resultados ejecutados en esta sesion
 
-Revision 2027-01-01 (app Android 1.1.0):
+Revision 2027-01-02 (app Android 1.2.0):
 
 - `pytest backend -q`: 118 passed, 1 skipped
-- `npm test` en frontend: 57 passed
+- `npm test` en frontend: 59 passed
 - `npm run lint`: sin errores
 - `npm run build`: correcto
-- Android: `gradlew testDebugUnitTest assembleRelease` correcto y APK firmado verificado con `apksigner`
+- Android: `gradlew testDebugUnitTest assembleRelease` correcto (6 pruebas unitarias Kotlin) y APK firmado verificado con `apksigner`
 
 No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pruebas siguen siendo manuales y deben usar solo contenido propio o autorizado.
 
@@ -112,3 +112,8 @@ No se ejecutaron descargas reales contra redes sociales en esta sesion. Esas pru
 - [x] APK autonomo con foreground service, notificaciones, miniaturas y limpieza de temporales
 - [x] Release firmado por tag con versionCode automatico y CI Android
 - [ ] Probar en un dispositivo fisico las descargas en segundo plano, notificaciones y permisos de Android 13+
+- [x] Modo fantasma, azulejo de ajustes rapidos, widget 1x1 y autoactualizacion del APK
+- [x] Autoactualizacion semanal de yt-dlp, reintento por fallo de extractor y cola sin conexion
+- [x] Relay QR por Wi-Fi, modo sin rastro, nombres humanos sin duplicados y burbuja flotante opcional
+- [x] Modos ocultos: solo fotos, portada JPG y GIF (APK)
+- [ ] Validar en telefono fisico: relay Wi-Fi, ffmpeg para GIF/remux, permiso de superposicion, widget/azulejo y modo fantasma

@@ -39,6 +39,7 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        OverlayBubble.hide()
         super.onDestroy()
     }
 
@@ -69,16 +70,19 @@ class DownloadService : Service() {
             percent = nextPercent
             if (!running) return
             notifySafely(context, PROGRESS_ID, buildProgress(context))
+            OverlayBubble.show(context, nextMessage, nextPercent)
         }
 
         fun stop(context: Context) {
             running = false
+            OverlayBubble.hide()
             context.stopService(Intent(context, DownloadService::class.java))
             cancelSafely(context, PROGRESS_ID)
         }
 
         fun finish(context: Context, successMessage: String?, uris: List<Uri>) {
             running = false
+            OverlayBubble.hide()
             context.stopService(Intent(context, DownloadService::class.java))
             cancelSafely(context, PROGRESS_ID)
             if (successMessage != null) {
@@ -178,7 +182,7 @@ class DownloadService : Service() {
             )
         }
 
-        private fun canNotify(context: Context): Boolean =
+        fun canNotify(context: Context): Boolean =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED

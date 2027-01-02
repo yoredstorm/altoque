@@ -92,7 +92,7 @@ export type JobHandle = {
   requestId: string;
 };
 
-export type Mode = "auto" | "compact" | "audio";
+export type Mode = "auto" | "compact" | "audio" | "gif" | "frame" | "photos";
 export type Options = {
   mode?: Mode;
   handoff?: boolean;

@@ -4,8 +4,16 @@ export function labelForJobStatus(
   fallback = "Descargando…",
   queuePosition?: number | null,
 ): string {
-  if (fallback.startsWith("Detectando") || fallback.startsWith("Reintentando")) {
-    return fallback.startsWith("Reintentando") ? "Reintentando…" : "Detectando publicación…";
+  if (
+    fallback.startsWith("Detectando") ||
+    fallback.startsWith("Reintentando") ||
+    fallback.startsWith("Actualizando motor") ||
+    fallback.startsWith("Sin conexión")
+  ) {
+    if (fallback.startsWith("Reintentando")) return "Reintentando…";
+    if (fallback.startsWith("Actualizando motor")) return "Actualizando motor…";
+    if (fallback.startsWith("Sin conexión")) return fallback;
+    return "Detectando publicación…";
   }
 
   switch (status) {

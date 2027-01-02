@@ -226,6 +226,32 @@ describe("App", () => {
     expect(await screen.findByRole("button", { name: /descarga cancelada/i })).toBeInTheDocument();
   });
 
+  it("waits for the connection when the device is offline and resumes automatically", async () => {
+    const user = userEvent.setup();
+    const nav = {
+      ...navigator,
+      onLine: false,
+      clipboard: {
+        readText: vi.fn().mockResolvedValue("https://www.instagram.com/reel/offline/"),
+      },
+    };
+    vi.stubGlobal("navigator", nav);
+    const fetchMock = mockJobDownload("offline.mp4");
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:offline");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: /pegar y descargar/i }));
+    expect(await screen.findByText(/sin conexión\. se descargará al volver la señal/i)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    nav.onLine = true;
+    window.dispatchEvent(new Event("online"));
+    expect(await screen.findByText(/Instagram · offline\.mp4/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
   it("starts a download when the PWA opens from a shared link", async () => {
     window.history.replaceState({}, "", "/?url=https://vm.tiktok.com/ZMabcdef/");
     const fetchMock = mockJobDownload("clip.mp4");

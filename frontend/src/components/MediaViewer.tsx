@@ -1,8 +1,77 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { triggerBrowserDownload, type DownloadPart, type JobHandle } from "../lib/download";
 import { formatBytes } from "../lib/feedback";
 import { isNativeApp } from "../lib/native";
+import { AltoqueDownloader } from "../plugins/altoqueDownloader";
 import { Transfer } from "./Transfer";
+
+function NativeRelay({ close }: { close: () => void }) {
+  const [link, setLink] = useState("");
+  const [seconds, setSeconds] = useState(0);
+  const [remaining, setRemaining] = useState(0);
+  const [status, setStatus] = useState("Generando…");
+  useEffect(() => {
+    let cancelled = false;
+    void AltoqueDownloader.startRelay()
+      .then((result) => {
+        if (cancelled) {
+          void AltoqueDownloader.stopRelay().catch(() => undefined);
+          return;
+        }
+        setLink(result.url);
+        setSeconds(result.seconds);
+        setRemaining(result.seconds);
+        setStatus("Misma Wi-Fi");
+      })
+      .catch((error) => {
+        if (!cancelled) setStatus(error instanceof Error ? error.message : "QR no disponible");
+      });
+    return () => {
+      cancelled = true;
+      void AltoqueDownloader.stopRelay().catch(() => undefined);
+    };
+  }, []);
+  useEffect(() => {
+    if (!link || seconds <= 0) return;
+    const end = Date.now() + seconds * 1000;
+    const tick = () => setRemaining(Math.max(0, Math.ceil((end - Date.now()) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [link, seconds]);
+  return (
+    <div className="transfer relay-panel">
+      {link && remaining > 0 ? (
+        <div className="transfer-print">
+          <QRCodeSVG
+            value={link}
+            marginSize={4}
+            size={172}
+            bgColor="#f3efe6"
+            fgColor="#1c1612"
+            title="Escanea para descargar en otro dispositivo"
+          />
+          <small>
+            {status} · caduca en {remaining} s
+          </small>
+        </div>
+      ) : (
+        <small role="status">{link ? "QR caducado" : status}</small>
+      )}
+      {!link && status !== "Generando…" && (
+        <button className="text-btn" onClick={close}>
+          Cerrar
+        </button>
+      )}
+      {link && (
+        <button className="text-btn" onClick={close}>
+          Cerrar QR
+        </button>
+      )}
+    </div>
+  );
+}
 
 function shareable(parts: DownloadPart[]): boolean {
   if (!parts.length || parts.some((p) => !p.blob)) return false;
@@ -171,6 +240,8 @@ export default function MediaViewer({
   const [details, setDetails] = useState("");
   const [zoom, setZoom] = useState(1);
   const [message, setMessage] = useState("");
+  const [relayOpen, setRelayOpen] = useState(false);
+  const native = isNativeApp();
   const touch = useRef<{ x: number; y: number; distance?: number; zoom: number } | null>(null);
   const item = items[index];
   const selectedParts = selected.map((i) => items[i]).filter(Boolean);
@@ -312,6 +383,7 @@ export default function MediaViewer({
           </small>
         )}
       </div>
+      {relayOpen && native && <NativeRelay close={() => setRelayOpen(false)} />}
       {partial && (
         <div className="viewer-partial">
           <span>
@@ -359,6 +431,11 @@ export default function MediaViewer({
         {shareable(target) && (
           <button onClick={() => void share(target)}>
             Compartir{hasSelection ? ` (${selected.length})` : ""}
+          </button>
+        )}
+        {native && (
+          <button onClick={() => setRelayOpen((value) => !value)}>
+            {relayOpen ? "Ocultar QR" : "Compartir por QR"}
           </button>
         )}
       </div>

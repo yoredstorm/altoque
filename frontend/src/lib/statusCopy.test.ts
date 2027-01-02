@@ -24,6 +24,15 @@ describe("labelForJobStatus", () => {
   it("does not invent a percentage when the backend has none", () => {
     expect(labelForJobStatus("DOWNLOADING", null)).not.toMatch(/%/);
   });
+
+  it("keeps the engine and offline messages visible during native retries", () => {
+    expect(labelForJobStatus("DOWNLOADING", null, "Actualizando motor…")).toBe(
+      "Actualizando motor…",
+    );
+    expect(labelForJobStatus("DOWNLOADING", null, "Sin conexión. Se descargará al volver la señal…")).toBe(
+      "Sin conexión. Se descargará al volver la señal…",
+    );
+  });
 });
 
 describe("partialRecoveryMessage", () => {

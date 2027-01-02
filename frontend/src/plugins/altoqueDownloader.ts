@@ -21,11 +21,16 @@ export type NativeDownloadResult = {
 export interface AltoqueDownloaderPlugin {
   download(options: {
     url: string;
-    mode?: "auto" | "compact" | "audio";
+    mode?: "auto" | "compact" | "audio" | "gif" | "frame" | "photos";
   }): Promise<NativeDownloadResult>;
   cancel(): Promise<void>;
   cleanup(): Promise<void>;
   getSharedText(): Promise<{ text: string }>;
+  getLaunchAction(): Promise<{ action: string }>;
+  startRelay(): Promise<{ url: string; seconds: number }>;
+  stopRelay(): Promise<void>;
+  isBubbleEnabled(): Promise<{ enabled: boolean }>;
+  openOverlaySettings(): Promise<void>;
   addListener(
     eventName: "progress",
     listenerFunc: (event: NativeDownloadProgress) => void,
@@ -33,6 +38,10 @@ export interface AltoqueDownloaderPlugin {
   addListener(
     eventName: "share",
     listenerFunc: (event: { text: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "launch",
+    listenerFunc: (event: { action: string }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
