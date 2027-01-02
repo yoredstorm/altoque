@@ -101,9 +101,9 @@ class DownloadEngine(
             if (files.isEmpty()) {
                 tryInstagramImageFallback(url, effectiveMode, workDir, null, ephemeral)?.let { return it }
                 val message = if (InstagramPublicMedia.isPhotoPost(url)) {
-                    "No pude obtener las fotos de esta publicación."
+                    "No pude obtener las fotos de esta publicación. Puede ser privada, haber sido eliminada o requerir inicio de sesión."
                 } else {
-                    "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado."
+                    "No se pudo obtener el video o la imagen. Puede ser privado, haber sido eliminado o requerir inicio de sesión."
                 }
                 throw Failure(message)
             }
@@ -714,6 +714,7 @@ class DownloadEngine(
 
     private fun mapError(error: Throwable, url: String = ""): String {
         val text = (error.message ?: error.toString()).lowercase(Locale.US)
+        val who = platformLabel(url) ?: "La plataforma"
         return when {
             text.contains("cancel") -> "Descarga cancelada."
             text.contains("espacio libre") -> "No hay suficiente espacio libre en el dispositivo."
@@ -724,36 +725,255 @@ class DownloadEngine(
             text.contains("no hay conexión") -> "No hay conexión a internet."
             text.contains("tardó demasiado") || text.contains("tardo demasiado") ->
                 "La descarga tardó demasiado."
-            text.contains("no se encontraron fotos") -> "No se encontraron fotos en esta publicación."
+            text.contains("no se encontraron fotos") ->
+                "No se encontraron fotos en esta publicación. Puede ser privada o requerir inicio de sesión."
             text.contains("portada") -> "No se pudo extraer la portada del video."
             text.contains("gif") -> "No se pudo crear el GIF."
-            text.contains("extractor") -> "El extractor no está disponible."
-            text.contains("requested format is not available") ->
-                "No se encontró un formato descargable con audio."
-            text.contains("no video formats") || text.contains("there is no video") ->
-                if (InstagramPublicMedia.isPhotoPost(url)) {
-                    "No pude obtener las fotos de esta publicación."
+            text.contains("extractor no está disponible") ->
+                "El motor de descarga no está listo. Espera unos segundos e inténtalo de nuevo."
+            hasAny(
+                text,
+                "not a bot",
+                "captcha",
+                "confirm you're not a bot",
+                "confirm you’re not a bot",
+                "sign in to confirm you're not a bot",
+                "sign in to confirm you’re not a bot",
+                "javascript runtime",
+                "js runtime",
+                "no supported javascript",
+                "verification required",
+                "are you a robot",
+                "human verification",
+            ) -> "$who pidió una verificación (captcha). Espera unos minutos e inténtalo de nuevo."
+            hasAny(
+                text,
+                "confirm your age",
+                "confirm you are 18",
+                "age-restricted",
+                "age restricted",
+                "age gate",
+                "sign in to confirm your age",
+                "inappropriate for some users",
+                "restricted by age",
+                "age verification",
+                "may be inappropriate",
+            ) -> "Este contenido tiene restricción de edad y no se puede descargar sin iniciar sesión."
+            hasAny(
+                text,
+                "not available in your country",
+                "not available in your region",
+                "geo-restricted",
+                "geo restricted",
+                "georestricted",
+                "blocked it in your country",
+                "not available from your location",
+                "region-locked",
+                "region locked",
+            ) -> "Este contenido no está disponible en tu región."
+            hasAny(
+                text,
+                "private account",
+                "account is private",
+                "this account is private",
+                "this post is private",
+                "post is private",
+                "private video",
+                "video is private",
+                "content is private",
+                "private profile",
+                "private content",
+                "followers only",
+                "followers-only",
+                "friends only",
+                "only visible to",
+                "solo para seguidores",
+                "solo seguidores",
+            ) -> "Esta publicación es privada. Al Toque solo puede descargar contenido público."
+            hasAny(
+                text,
+                "login required",
+                "login_required",
+                "log in to",
+                "login to",
+                "sign in",
+                "signin",
+                "cookies",
+                "checkpoint_required",
+                "checkpoint required",
+                "challenge_required",
+                "challenge required",
+                "consent_required",
+                "requires authentication",
+                "authentication required",
+                "unauthorized",
+                "401",
+                "session has expired",
+                "not logged in",
+                "must be logged in",
+            ) -> {
+                if (platformLabel(url) == "Instagram") {
+                    "Instagram pidió iniciar sesión o limitó el acceso a esta publicación. " +
+                        "Asegúrate de que sea pública e inténtalo de nuevo más tarde; " +
+                        "Al Toque no usa cuentas ni cookies."
                 } else {
-                    "No se pudo obtener el video o la imagen. Puede ser privado o haber caducado."
+                    "$who pidió iniciar sesión para ver esta publicación. " +
+                        "Al Toque solo descarga contenido público, sin cuentas ni cookies."
                 }
-            text.contains("isn't available to everyone") ||
-                text.contains("is not available to everyone") ||
-                text.contains("can't be seen by certain audiences") ||
-                text.contains("cannot be seen by certain audiences") ||
-                text.contains("restricted video") ->
-                "Este contenido no es público o no está disponible para cualquiera."
-            text.contains("not a bot") ||
-                text.contains("javascript runtime") ||
-                text.contains("js runtime") ||
-                text.contains("no supported javascript") ||
-                (text.contains("unable to extract") && text.contains("youtube")) ->
-                "YouTube no dejó extraer este video en el teléfono. Prueba de nuevo o usa otro enlace público."
-            text.contains("login") || text.contains("private") || text.contains("sign in") ->
-                "Este contenido no es público o requiere iniciar sesión."
-            text.contains("429") || text.contains("403") || text.contains("captcha") ->
-                "La plataforma bloqueó la descarga. Intenta de nuevo más tarde."
-            else -> "No se pudo descargar este enlace."
+            }
+            hasAny(
+                text,
+                "rate-limit",
+                "rate limit",
+                "too many requests",
+                "429",
+                "please wait a few minutes",
+                "blocked your ip",
+                "ip address is blocked",
+                "ip blocked",
+                "http error 403",
+                "403 forbidden",
+                "forbidden",
+                "access denied",
+                "temporarily blocked",
+                "try again later",
+            ) -> "$who limitó o bloqueó temporalmente la descarga. Espera unos minutos e inténtalo de nuevo."
+            hasAny(
+                text,
+                "isn't available to everyone",
+                "is not available to everyone",
+                "not available to everyone",
+                "can't be seen by certain audiences",
+                "cannot be seen by certain audiences",
+                "some audience members",
+                "restricted video",
+                "restricted profile",
+                "limited audience",
+            ) -> "Este contenido tiene audiencia restringida y no es visible para todos. Al Toque solo descarga contenido público."
+            hasAny(
+                text,
+                "404",
+                "410",
+                "gone",
+                "not found",
+                "does not exist",
+                "doesn't exist",
+                "no longer available",
+                "no longer exists",
+                "has been removed",
+                "was removed",
+                "removed by",
+                "has been deleted",
+                "was deleted",
+                "video unavailable",
+                "this video is unavailable",
+                "content isn't available",
+                "content is not available",
+                "post is unavailable",
+                "this post is unavailable",
+                "page isn't available",
+                "page not found",
+                "link you followed may be broken",
+                "sorry, this page",
+                "isn't available",
+                "is not available",
+                "unavailable",
+                "expired",
+            ) -> "La publicación no está disponible: puede haber sido eliminada, ser privada o requerir inicio de sesión."
+            hasAny(
+                text,
+                "requested format is not available",
+                "format is not available",
+                "no suitable format",
+            ) -> "No hay un formato compatible con audio para esta publicación. Prueba con la opción Original o Compacto."
+            hasAny(
+                text,
+                "no video formats",
+                "there is no video",
+                "no video",
+                "no downloadable video",
+                "image post",
+                "no media",
+                "no formats found",
+                "nothing to download",
+            ) -> if (InstagramPublicMedia.isPhotoPost(url)) {
+                "No pude obtener las fotos de esta publicación. Puede ser privada o requerir inicio de sesión."
+            } else {
+                "No se encontró un video o imagen descargable en esta publicación. " +
+                    "Puede ser solo texto, ser privada o requerir inicio de sesión."
+            }
+            hasAny(
+                text,
+                "timed out",
+                "timeout",
+                "connection timed out",
+                "connection reset",
+                "connection refused",
+                "connection aborted",
+                "failed to resolve",
+                "name or service not known",
+                "nodename nor servname",
+                "temporary failure in name resolution",
+                "network is unreachable",
+                "no route to host",
+                "unknownhost",
+                "urlopen error",
+                "ssl",
+                "handshake",
+                "network error",
+                "network",
+                "unable to download webpage",
+                "unable to download video data",
+            ) -> "No se pudo conectar con la plataforma. Revisa tu conexión e inténtalo de nuevo."
+            hasAny(
+                text,
+                "unable to extract",
+                "failed to extract",
+                "unable to recognize",
+                "failed to recognize",
+                "unsupported url",
+                "no suitable extractor",
+                "unable to parse",
+                "unexpected response",
+                "empty media response",
+                "unable to extract data",
+                "player response",
+                "signature extraction failed",
+                "nsig",
+                "unable to decode",
+                "unsupported",
+                "not implemented",
+                "compatibility",
+            ) -> "La plataforma cambió o este enlace no es compatible con el motor actual. " +
+                "La app ya intentó actualizar el motor; si sigue fallando, prueba más tarde o con otro enlace público."
+            else -> "No se pudo descargar este enlace. Puede ser un problema de compatibilidad " +
+                "con la plataforma; inténtalo de nuevo o prueba con otro enlace público."
         }
+    }
+
+    private fun hasAny(text: String, vararg needles: String): Boolean =
+        needles.any { needle -> text.contains(needle) }
+
+    private fun platformLabel(url: String): String? = when {
+        url.contains("instagram.com", ignoreCase = true) -> "Instagram"
+        url.contains("tiktok.com", ignoreCase = true) -> "TikTok"
+        url.contains("facebook.com", ignoreCase = true) ||
+            url.contains("fb.watch", ignoreCase = true) ||
+            url.contains("fb.me", ignoreCase = true) -> "Facebook"
+        url.contains("x.com", ignoreCase = true) ||
+            url.contains("twitter.com", ignoreCase = true) ||
+            url.contains("t.co", ignoreCase = true) -> "X"
+        url.contains("threads.net", ignoreCase = true) ||
+            url.contains("threads.com", ignoreCase = true) -> "Threads"
+        url.contains("pinterest.", ignoreCase = true) ||
+            url.contains("pin.it", ignoreCase = true) -> "Pinterest"
+        url.contains("reddit.com", ignoreCase = true) ||
+            url.contains("redd.it", ignoreCase = true) -> "Reddit"
+        url.contains("vimeo.com", ignoreCase = true) -> "Vimeo"
+        url.contains("bsky.app", ignoreCase = true) -> "Bluesky"
+        url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("youtu.be", ignoreCase = true) -> "YouTube"
+        else -> null
     }
 
     companion object {

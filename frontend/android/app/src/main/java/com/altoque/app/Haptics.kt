@@ -2,6 +2,7 @@ package com.altoque.app
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -9,7 +10,14 @@ import android.os.VibratorManager
 object Haptics {
     private data class Spec(val timings: LongArray, val amplitudes: IntArray)
 
+    @Volatile private var lastPattern: String? = null
+    @Volatile private var lastAt = 0L
+
     fun vibrate(context: Context, pattern: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (pattern == lastPattern && now - lastAt < 350L) return
+        lastPattern = pattern
+        lastAt = now
         val spec = when (pattern) {
             "start" -> Spec(
                 longArrayOf(0, 22, 30, 22, 30, 22, 50, 120),
@@ -17,12 +25,12 @@ object Haptics {
             )
             "progress" -> Spec(longArrayOf(0, 26), intArrayOf(0, 210))
             "success" -> Spec(
-                longArrayOf(0, 32, 40, 32, 40, 140),
-                intArrayOf(0, 200, 0, 215, 0, 255),
+                longArrayOf(0, 18, 24, 18, 24, 18, 30, 95),
+                intArrayOf(0, 100, 0, 150, 0, 210, 0, 255),
             )
             "error" -> Spec(
-                longArrayOf(0, 90, 55, 90, 55, 190),
-                intArrayOf(0, 255, 0, 230, 0, 255),
+                longArrayOf(0, 130, 70, 130, 70, 330),
+                intArrayOf(0, 255, 0, 255, 0, 255),
             )
             "partial" -> Spec(
                 longArrayOf(0, 36, 36, 36, 36, 72),

@@ -5,8 +5,8 @@ const WEB_PATTERNS = {
   tap: [16],
   start: [22, 30, 22, 30, 22, 50, 120],
   progress: [26],
-  success: [32, 40, 32, 40, 140],
-  error: [90, 55, 90, 55, 190],
+  success: [18, 24, 18, 24, 18, 30, 95],
+  error: [130, 70, 130, 70, 330],
   partial: [36, 36, 36, 36, 72],
 } as const;
 

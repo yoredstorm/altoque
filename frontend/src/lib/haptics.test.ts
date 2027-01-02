@@ -52,14 +52,14 @@ describe("haptics", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
     vibrateSuccess();
-    expect(vibrate).toHaveBeenCalledWith([32, 40, 32, 40, 140]);
+    expect(vibrate).toHaveBeenCalledWith([18, 24, 18, 24, 18, 30, 95]);
   });
 
-  it("vibrates a heavy double pulse on error", () => {
+  it("vibrates a long heavy triple pulse on error", () => {
     const vibrate = vi.fn();
     vi.stubGlobal("navigator", { ...navigator, vibrate });
     vibrateError();
-    expect(vibrate).toHaveBeenCalledWith([90, 55, 90, 55, 190]);
+    expect(vibrate).toHaveBeenCalledWith([130, 70, 130, 70, 330]);
   });
 
   it("vibrates a crisp tap and a progress tick", () => {

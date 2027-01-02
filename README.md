@@ -64,7 +64,7 @@ El sitio queda en `http://localhost:8088`. Detras de nginx o Render, activa `TRU
 
 ## APK Android
 
-El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.3.1** (`versionCode` incremental).
+El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa Vercel ni Render. Version actual: **1.3.2** (`versionCode` incremental).
 
 ### Descargar
 
@@ -83,7 +83,8 @@ El APK es autonomo: la pantalla, yt-dlp y ffmpeg van dentro del telefono. No usa
 - **Desenvolver enlaces:** resuelve automaticamente envoltorios y acortadores (`l.instagram.com/?u=`, `l.facebook.com/l.php?u=`, `t.co`, `bit.ly`, `tinyurl`, `fb.me`, etc.), siguiendo redirecciones (hasta 5 saltos) y normalizando el enlace final antes de descargar. Funciona al compartir, pegar y desde el Relay.
 - **Cola y carruseles:** varios enlaces en espera y fotos individuales, sin ZIP.
 - **Descargas en segundo plano:** mientras descarga se muestra una notificacion de progreso con un *foreground service*. Puedes cambiar de app o apagar la pantalla sin que se corte. Al terminar (o si falla) siempre se publica una notificacion en el canal **Resultados**, tengas o no activa la burbuja flotante; la de exito permite abrir Al Toque o compartir el archivo. El permiso de notificaciones se pide al abrir la app o al primer intento si aun no esta concedido (Android 13+).
-- **Firma haptica:** la cola nativa dispara la vibracion distintiva de inicio (tres pulsos cortos y uno fuerte), los pulsos de avance, el remate ascendente de exito y la vibracion grave doble de error, tanto en descargas normales como headless. En Android usa `VibrationEffect` con amplitudes; en la web usa `navigator.vibrate`.
+- **Firma haptica:** la cola nativa dispara la vibracion distintiva de inicio (tres pulsos cortos y uno fuerte), los pulsos de avance, un exito corto y ligero ascendente (cuatro toques suaves) y un error largo y contundente (tres golpes fuertes y espaciados, mucho mas grave y duradero) para distinguirlos al instante. En Android usa `VibrationEffect` con amplitudes y evita repetir el mismo patron si llega duplicado; en la web usa `navigator.vibrate`.
+- **Errores claros:** cuando falla una descarga, el mensaje distingue entre publicacion privada, inicio de sesion/cookies requeridos (con texto especial para Instagram), limite o bloqueo temporal, captcha/verificacion, restriccion de edad, bloqueo regional, audiencia restringida, contenido eliminado o no disponible, problema de formato/audio, incompatibilidad tras un cambio de la plataforma y fallo de conexion. El boton muestra "No se pudo descargar" y el motivo completo queda visible debajo.
 - **Cola que espera la senal:** si no hay conexion al iniciar, el trabajo espera y arranca al volver la red. Si la conexion se cae a mitad de una descarga nativa, se reintenta automaticamente al recuperar senal (hasta 10 minutos de espera por intento).
 - **Motor que se cura solo:** yt-dlp se actualiza en segundo plano una vez por semana y, si una extraccion falla por un cambio de la plataforma, la app actualiza el motor y reintenta una vez antes de rendirse.
 - **Sin rastro:** antes de guardar, las fotos pierden EXIF/GPS/camara/fecha y los videos y audios se remuxean con `-map_metadata -1` sin recomprimir (mejor esfuerzo; si falla, se conserva el original).
@@ -106,14 +107,14 @@ npm install
 npm run build
 npx cap sync android
 cd android
-.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.3.1
+.\gradlew.bat assembleRelease -PversionCode=1000 -PversionName=1.3.2
 ```
 
 El APK firmado queda en `frontend/android/app/build/outputs/apk/release/app-release.apk`.
 
 ### Publicar con GitHub Actions
 
-`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.3.1` -> `1.3.1`), del input manual o de `1.3.1-dev.<run>`.
+`.github/workflows/android-apk.yml` compila y firma el APK en cada push a `main`, en ejecuciones manuales y en tags `v*`. En tags crea automaticamente un GitHub Release con el APK y su SHA-256. El `versionCode` se calcula como `1000 + numero de ejecucion` y la version visible sale del tag (`v1.3.2` -> `1.3.2`), del input manual o de `1.3.2-dev.<run>`.
 
 Configura estos secrets en el repo:
 
@@ -132,8 +133,8 @@ keytool -genkeypair -v -keystore frontend/android/app/release.jks -alias altoque
 Luego crea un release:
 
 ```powershell
-git tag -a v1.3.1 -m "Al Toque 1.3.1"
-git push origin v1.3.1
+git tag -a v1.3.2 -m "Al Toque 1.3.2"
+git push origin v1.3.2
 ```
 
 `ci.yml` ademas ejecuta tests, lint, build web, tests unitarios Kotlin y `assembleDebug` en cada push/PR.

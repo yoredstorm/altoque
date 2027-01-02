@@ -29,7 +29,7 @@ export function labelForJobStatus(
     case "READY":
       return "Archivo listo";
     case "FAILED":
-      return "No pudimos descargar este enlace";
+      return "No se pudo descargar";
     case "CANCELLED":
       return "Descarga cancelada";
     default:

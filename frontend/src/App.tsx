@@ -118,7 +118,7 @@ function actionLabel(
   if (phase === "transferring") return "Iniciando descarga…";
   if (phase === "partial") return "Descarga parcial";
   if (phase === "success") return "Archivo listo";
-  if (phase === "error") return "No pudimos descargar este enlace";
+  if (phase === "error") return "No se pudo descargar";
   if (phase === "cancelled") return "Descarga cancelada";
   return labelForJobStatus(jobStatus, percent, progressMessage, queuePosition);
 }
@@ -763,7 +763,7 @@ export default function App() {
               </p>
             )}
             <p
-              className={`app-status${message && message === label ? " sr-only" : ""}`}
+              className={`app-status${message && message === label && phase !== "error" ? " sr-only" : ""}`}
               data-tone={statusTone}
               role="status"
               aria-live="polite"
